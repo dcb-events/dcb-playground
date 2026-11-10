@@ -5403,6 +5403,24 @@ check('the reference links only anchors the website defines', () => {
     sandbox.state.collapsed = {};
   });
 
+  check('without a feature, the rail and the Overview list commands under no heading', () => {
+    sandbox.closeForms();
+    const plain = loadPredefinedModel(sandbox.PREDEFINED_MODELS.findIndex((m) => m.slug === 'course-simple'));
+    sandbox.setActiveModelId(plain);
+    Object.assign(sandbox.state, { view: 'overview', code: false, railOpen: false });
+    repaint();
+    eq(findAll(screen.rail, (n) => n.tag === 'h4').map(textOf)[0], 'Commands', 'the rail heading says what it lists');
+    eq(textOf(screen.rail).includes(sandbox.UNGROUPED), false, 'no Ungrouped heading in the rail');
+    eq(!!button(screen.rail, '+ Feature'), true, 'a first feature is still offered');
+    eq(/Ungrouped|by feature/.test(textOf(screen.main)), false, 'nor on the Overview');
+
+    sandbox.setActiveModelId(id);
+    repaint();
+    eq(findAll(screen.rail, (n) => n.tag === 'h4').map(textOf)[0], 'Features', 'with features, it is Features');
+    eq(textOf(screen.main).includes('by feature'), true, 'and the Overview groups by them');
+    sandbox.state.view = 'slice';
+  });
+
   check('a feature heading\'s "+" says on the page where the command lands', () => {
     sandbox.closeForms();
     Object.assign(sandbox.state, { view: 'slice', slice: 'DefineCourse', code: false, railOpen: true });

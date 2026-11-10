@@ -1190,9 +1190,15 @@ on Projections, inside a group's section, and in the definition modals.
 - **Ungrouped is not drawn as a feature.** It is what is left over,
   not a group anyone made, so its heading is a muted label with no
   caret (it never folds), no "+" (+ Command is that) and no rename or
-  remove, set off from the features above by a rule when there are
-  any. It stays a drop target — dropping there is the way out of a
-  feature.
+  remove, set off from the features above by a rule. It stays a drop
+  target — dropping there is the way out of a feature. With no
+  feature at all it is not drawn: the rail's heading reads Commands
+  and lists them, and the Overview lists them under no heading.
+- **A model opens with its features folded** (2026-11), whatever its
+  size — a threshold of commands would depend on the screen. The
+  selected command's feature opens when it is selected, as does a
+  feature a command is dropped onto or one just made; what is folded
+  by hand stays so for the session, never stored.
 - **Naming a new command is a page of its own** (`renderNewCommand`),
   in the main area, whichever way in asked — the empty model's
   "+ First command", the rail's "+ Command", a feature heading's "+",

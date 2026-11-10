@@ -5958,9 +5958,11 @@ function renderRail() {
     href: '#', class: 'place' + (state.view === 'overview' ? ' on' : ''), style: 'margin-bottom:16px',
     onclick: (e) => { e.preventDefault(); closeForms(); state.view = 'overview'; render(); },
   }, railIcon('overview'), 'Overview'));
-  rail.appendChild(h('h4', {}, 'Features'));
-
   const groups = featureGroups(model);
+  // Without a feature the rail lists commands, not features: no
+  // Ungrouped heading over all of them. "+ Feature" below starts one.
+  const hasFeatures = groups.some((g) => g.name !== UNGROUPED);
+  rail.appendChild(h('h4', {}, hasFeatures ? 'Features' : 'Commands'));
   // A model opens with every feature folded, however many commands it
   // has: a threshold would depend on the screen. What is folded then
   // stays as it is left – kept for the session, never stored. A feature
@@ -5979,13 +5981,13 @@ function renderRail() {
     if (selected) state.collapsed[featureOf(model['command-definitions'][selected])] = false;
   }
   const ungroupedHeading = () => h('div', {
-    class: 'group ungrouped' + (groups.some((g) => g.name !== UNGROUPED) ? ' after-features' : ''),
+    class: 'group ungrouped' + (hasFeatures ? ' after-features' : ''),
     ...featureDropTarget(UNGROUPED),
   }, h('span', { class: 'gname' }, UNGROUPED));
 
   for (const group of groups) {
     if (group.name === UNGROUPED) {
-      rail.appendChild(ungroupedHeading());
+      if (hasFeatures) rail.appendChild(ungroupedHeading());
     } else if (state.renamingFeature === group.name) {
       rail.appendChild(inlineForm({
         question: 'Rename this feature', value: group.name, submitLabel: 'Rename',
@@ -13856,15 +13858,19 @@ function renderOverview(model, main) {
         : null),
     stat('Problems', null, found.length, null, found.length ? showProblems : null)));
 
+  // Ungrouped alone is no grouping: without a feature the commands are
+  // listed as they are, under no heading.
+  const shownGroups = featureGroups(model).filter((g) => g.commands.length);
+  const byFeature = shownGroups.some((g) => g.name !== UNGROUPED);
   main.appendChild(h('div', { class: 'overview-section' },
-    h('h2', {}, 'Commands'), h('span', { class: 'muted small' }, 'by feature')));
+    h('h2', {}, 'Commands'), byFeature ? h('span', { class: 'muted small' }, 'by feature') : null));
 
   const table = h('div', { class: 'overview-commands' },
     h('div', { class: 'overview-row head' },
       h('span', {}, 'Command'), h('span', {}, 'Reads'), h('span', {}, 'Rules'), h('span', {}, 'Appends')));
 
-  for (const group of featureGroups(model).filter((g) => g.commands.length)) {
-    table.appendChild(h('div', { class: 'overview-feature' }, group.name));
+  for (const group of shownGroups) {
+    if (byFeature) table.appendChild(h('div', { class: 'overview-feature' }, group.name));
     for (const name of group.commands) {
       const body = commands[name];
       const payload = body.properties || [];
