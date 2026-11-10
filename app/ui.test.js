@@ -5377,6 +5377,32 @@ check('the reference links only anchors the website defines', () => {
     sandbox.closeForms();
   });
 
+  check('a model opens with its features folded, the selected command\'s open', () => {
+    sandbox.closeForms();
+    const carets = () => Object.fromEntries(findAll(screen.rail, (n) => n.className === 'group')
+      .map((g) => [textOf(findAll(g, (n) => n.className === 'gname')[0]),
+        textOf(findAll(g, (n) => n.className === 'caret')[0])]));
+    const featureOfDefine = sandbox.featureOf(model()['command-definitions'].DefineCourse);
+    sandbox.state.collapsedModel = null;
+    Object.assign(sandbox.state, { view: 'overview', code: false, railOpen: false });
+    repaint();
+    eq(Object.values(carets()).every((c) => c === '▸'), true, `every feature folded: ${JSON.stringify(carets())}`);
+    eq(findAll(screen.rail, (n) => n.tag === 'a' && /\bcmd\b/.test(n.className || '')
+      && textOf(n).includes('Define course')).length, 0, 'their commands hidden');
+
+    Object.assign(sandbox.state, { view: 'slice', slice: 'DefineCourse' });
+    repaint();
+    eq(carets()[featureOfDefine], '▾', 'the selected command\'s feature opens');
+    eq(Object.entries(carets()).filter(([name]) => name !== featureOfDefine).every(([, c]) => c === '▸'), true,
+      'the others stay folded');
+
+    findAll(screen.rail, (n) => n.className === 'caret')
+      .find((c) => textOf(c) === '▾').onclick();
+    repaint();
+    eq(carets()[featureOfDefine], '▸', 'folded again by hand, it stays so');
+    sandbox.state.collapsed = {};
+  });
+
   check('a feature heading\'s "+" says on the page where the command lands', () => {
     sandbox.closeForms();
     Object.assign(sandbox.state, { view: 'slice', slice: 'DefineCourse', code: false, railOpen: true });

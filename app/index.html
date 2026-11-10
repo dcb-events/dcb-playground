@@ -2094,6 +2094,8 @@ const state = {
                             // state, not a fact about the model, so it is never stored.
   openEvent: null,
   collapsed: {},            // feature name -> collapsed in the rail
+  collapsedModel: null,     // the model `collapsed` was folded for
+  collapsedSlice: null,     // the command whose feature was last opened for being selected
   namingCommand: false,     // naming a brand-new command: true, or the feature it lands in
   newFeature: false,        // inline form open in the rail
   renamingFeature: null,
@@ -5946,7 +5948,9 @@ function commandGrip(model, name) {
     },
     onDrop: (under) => {
       const el = targetUnder(under);
-      if (el) moveToFeature(model, name, el.getAttribute('data-feature'));
+      if (!el) return;
+      state.collapsed[el.getAttribute('data-feature')] = false;
+      moveToFeature(model, name, el.getAttribute('data-feature'));
     },
   });
 }
@@ -5969,6 +5973,23 @@ function renderRail() {
   rail.appendChild(h('h4', {}, 'Features'));
 
   const groups = featureGroups(model);
+  // A model opens with every feature folded, however many commands it
+  // has: a threshold would depend on the screen. What is folded then
+  // stays as it is left – kept for the session, never stored. A feature
+  // not folded here (created, renamed, dropped onto) shows open.
+  if (state.collapsedModel !== model.id) {
+    state.collapsedModel = model.id;
+    state.collapsedSlice = null;
+    state.collapsed = Object.fromEntries(groups.filter((g) => g.name !== UNGROUPED).map((g) => [g.name, true]));
+  }
+  // The command on the page is never hidden behind its feature: the
+  // feature opens when the command is selected – once, so it can be
+  // folded again.
+  const selected = state.view === 'slice' && model['command-definitions'][state.slice] ? state.slice : null;
+  if (selected !== state.collapsedSlice) {
+    state.collapsedSlice = selected;
+    if (selected) state.collapsed[featureOf(model['command-definitions'][selected])] = false;
+  }
   const ungroupedHeading = () => h('div', {
     class: 'group ungrouped' + (groups.some((g) => g.name !== UNGROUPED) ? ' after-features' : ''),
     ...featureDropTarget(UNGROUPED),
