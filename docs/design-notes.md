@@ -866,19 +866,23 @@ and prune what no longer holds.
 `projectionFields` (index.html) is the one editor for a projection —
 on Projections, inside a group's section, and in the definition modals.
 
-- **Sections, with what it works out to beside them.** On the left:
+- **Sections, the full width.**
   `partition` (its tags, then its arguments – `tags` until 10.0),
   `initial state` (type, cardinality, `starts at` – `value` for a
   derived projection, which has none), `handlers` (or the
   derived predicate) and `advanced`, each headed in monospace with its
-  one `ⓘ`; on the right, `projectionUsage`: the query as one line
-  ("1 call · 2 types · 1 tag") with the query itself behind the query
-  glyph, the checks count (a way to the
-  Checks tab on an open row) and, behind the switch, who reads it and
-  what binds it. The two columns wrap into one where they do not fit,
-  which is the modal and a phone. This replaced one column of
+  one `ⓘ`. This replaced one column of
   sentence-labels ("it holds", "starting at", "and it moves when one of
   these is recorded") whose explanations sat inline as prose.
+- **What it works out to is the Query tab's** (`projectionQuery`;
+  tabs Definition · Query · Lifecycle · Checks, 2026-11). The query as
+  one line ("1 call · 2 types · 1 tag") over its boxes, then the
+  commands that read it, with or without the switch. These sat in a
+  column beside the editor (`projectionUsage`) with the query behind
+  its glyph and a checks count; the column squeezed the handlers'
+  event names into ellipses, and the count repeated the Checks tab's
+  badge. The new-projection wizard and the definition modal have no
+  tabs, and show no query: the saved projection's tab is where it is.
 - **`null` is a value of the initial picker**, beside the type's own
   values (`false`, `true`; an enum's members), or beside `value…` /
   `list…` for a type typed in or a list (`initialValueControl`). It
@@ -886,7 +890,7 @@ on Projections, inside a group's section, and in the definition modals.
   says the same, and `null` still never hides behind an empty box.
 - **The Advanced switch** (`projectionAdvanced`, remembered per
   browser) holds what most projections never need: making it derived
-  (`derived projection`), and the `read by` / `bound as` facts. It
+  (`derived projection`). It
   hides offers, never what is stored — a derived projection shows its
   section with the switch off, the way the experimental flag works.
 
@@ -966,7 +970,7 @@ on Projections, inside a group's section, and in the definition modals.
   replace the branches.
 - **A projection with handlers has a Lifecycle tab** (`projectionLifecycle`
   and `projectionMovements`, index.html; `lifecycleOf`, shared.js),
-  beside Definition and Checks: how its value moves. Nothing is stored
+  between Query and Checks: how its value moves. Nothing is stored
   or designated; it is worked out from the draft, so an edit shows the
   moment the tab is switched. A derived projection has none. A single-valued enum or boolean is a machine
   (`lifecycleMachine`); anything else – a number, a string, a list – is
@@ -1768,10 +1772,10 @@ Artboards: `design/dcb-queries/` (2026-10).
   CourseId:<courseId> and CourseDefined, …`), always open – the one
   page with a notation of its own, and a block of the side column. It
   is now a line saying how much it reads, and the boxes behind the
-  query glyph, as on a command's read cards. A Query tab beside
-  Definition and Checks, and a dialog, were drawn and passed over: a
-  tab for one box, a dialog for what a popover already does
-  elsewhere. The plan is `projectionPlan` (model.js) – the items a
+  query glyph, as on a command's read cards. A Query tab and a dialog
+  were drawn and passed over then: a tab for one box, a dialog for
+  what a popover already does elsewhere. The tab came in 2026-11,
+  when the side column went (_The projection editor_). The plan is `projectionPlan` (model.js) – the items a
   command reading it asks, its own parameters as placeholders – and
   a test holds it to the reads `projectFromStore` makes for every
   projection scenario.

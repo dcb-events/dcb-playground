@@ -626,9 +626,8 @@
      not fit side by side (a modal, a phone). */
   .peditor { display: flex; flex-wrap: wrap; gap: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
   .peditor .pmain { flex: 999 1 480px; min-width: 0; }
-  .peditor .pusage { flex: 1 1 190px; min-width: 0; background: var(--bg); border-left: 1px solid var(--border); border-radius: 0 var(--radius) var(--radius) 0; }
   .peditor .pk { font-family: var(--mono); font-size: 10px; letter-spacing: .06em; color: var(--muted); }
-  .peditor .phead > .pk, .peditor .pusage-block > .pk { text-transform: uppercase; }
+  .peditor .phead > .pk { text-transform: uppercase; }
   .peditor .pbar { display: flex; align-items: center; padding: 6px 12px 0; }
   .peditor .psection { padding: 10px 12px; border-bottom: 1px solid var(--border); }
   .peditor .psection:last-child { border-bottom: 0; }
@@ -680,14 +679,6 @@
   @media (max-width: 560px) {
     .peditor .phandler { flex-wrap: wrap; }
   }
-  .peditor .pusage-block { padding: 10px 12px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
-  .peditor .pusage-block:last-child { border-bottom: 0; }
-  .peditor .pquery { display: inline-flex; align-items: center; gap: 4px; }
-  /* The column is on the right: its popover opens leftwards, into the
-     editor, rather than off the page. */
-  .peditor .pusage .qpop .qpanel { left: auto; right: -10px; }
-  .peditor .linkish { background: none; border: 0; padding: 0; font: inherit; font-size: 12px; color: var(--text); cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
-  .peditor .linkish:hover { color: var(--accent); }
   .pswitch { display: inline-flex; align-items: center; gap: 6px; background: none; border: 0; padding: 4px 0; font-size: 11px; color: var(--muted); cursor: pointer; }
   .pswitch .track { position: relative; width: 26px; height: 14px; border-radius: 999px; background: var(--border-strong); }
   .pswitch .knob { position: absolute; top: 2px; left: 2px; width: 10px; height: 10px; border-radius: 50%; background: var(--surface); transition: left .12s; }
@@ -707,9 +698,6 @@
   .kind-badge { font-size: 10px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
                 color: var(--accent); background: var(--accent-soft); border-radius: 4px; padding: 1px 6px; }
   .pswitch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
-  @media (max-width: 760px) {
-    .peditor .pusage { border-left: 0; border-top: 1px solid var(--border); border-radius: 0 0 var(--radius) var(--radius); }
-  }
   .pfoot {
     display: flex; align-items: center; gap: 9px; flex-wrap: wrap;
     padding-top: 12px; margin-top: 10px; border-top: 1px dashed var(--border);
@@ -10023,7 +10011,8 @@ function projectionDetail(model, entry, { owner }) {
   const machine = lifecycleMachine(model, projection, cleaned);
   const movements = machine ? null : lifecycleMovements(model, projection, cleaned);
   const lifecycle = machine || movements;
-  const tab = state.projTab === 'checks' || (state.projTab === 'lifecycle' && lifecycle) ? state.projTab : 'definition';
+  const tab = state.projTab === 'checks' || state.projTab === 'query' || (state.projTab === 'lifecycle' && lifecycle)
+    ? state.projTab : 'definition';
   const trouble = failingScenarios('projection-scenario-definition', model, entries);
 
   const tabButton = (key, label, extra) => h('button', {
@@ -10045,10 +10034,7 @@ function projectionDetail(model, entry, { owner }) {
     : null;
 
   const definition = h('div', {},
-    ...projectionFields(model, draft, {
-      ...(owner ? { groupName: owner } : {}),
-      onChecks: () => { state.projTab = 'checks'; state.projectionScenarioDraft = null; render(); },
-    }));
+    ...projectionFields(model, draft, owner ? { groupName: owner } : {}));
 
   return h('div', {
     class: 'pdetail',
@@ -10060,12 +10046,14 @@ function projectionDetail(model, entry, { owner }) {
   },
     h('div', { class: 'tabs' },
       tabButton('definition', 'Definition'),
+      tabButton('query', 'Query'),
+      lifecycle ? tabButton('lifecycle', 'Lifecycle') : null,
       tabButton('checks', 'Checks', entries.length
         ? h('span', { class: 'badge' + (trouble ? '' : ' clear') }, trouble || entries.length)
-        : null),
-      lifecycle ? tabButton('lifecycle', 'Lifecycle') : null),
+        : null)),
     renameForm,
     tab === 'checks' ? projectionChecks(model, projection)
+      : tab === 'query' ? projectionQuery(model, draft, projection)
       : tab === 'lifecycle' ? (machine ? projectionLifecycle(model, machine) : projectionMovements(model, movements))
       : definition,
     tab === 'definition' ? projectionDetailFoot(model, entry, { owner }) : null,
@@ -12078,10 +12066,8 @@ function projectionCheckSection(model, check) {
 // there is no second kind of thing here to edit differently.
 //
 // `onNewType(choose)`, given in a definition modal, adds a row to the
-// type picker that creates a custom type and hands it to `choose`;
-// `onChecks`, given by an open row, makes the checks count its way to
-// the Checks tab.
-function projectionFields(model, draft, { groupName: givenGroup, onNewType, onChecks } = {}) {
+// type picker that creates a custom type and hands it to `choose`.
+function projectionFields(model, draft, { groupName: givenGroup, onNewType } = {}) {
   const eventNames = Object.keys(model['event-definitions']).sort();
   const enumType = isStringEnumType(model, draft.valueType) ? draft.valueType : null;
 
@@ -12580,7 +12566,7 @@ function projectionFields(model, draft, { groupName: givenGroup, onNewType, onCh
       h('button', {
         type: 'button', class: 'pswitch' + (advanced ? ' on' : ''),
         'aria-pressed': advanced ? 'true' : 'false',
-        title: 'Show derived projections, and where it is used',
+        title: 'Show derived projections',
         onclick: () => setProjectionAdvanced(!advanced),
       }, h('span', { class: 'track' }, h('span', { class: 'knob' })), 'Advanced')),
     // Its description, edited on the draft and saved with it, and its
@@ -12604,9 +12590,7 @@ function projectionFields(model, draft, { groupName: givenGroup, onNewType, onCh
     wizard ? null : advancedSection,
     wizard ? projectionWizardBar(model, draft, { current: reveal.current, check, groupName }) : null);
 
-  return [h('div', { class: 'peditor' },
-    editor,
-    projectionUsage(model, draft, savedName, { advanced, onChecks }))];
+  return [h('div', { class: 'peditor' }, editor)];
 }
 
 // The switch behind the rarely used parts of the projection editor,
@@ -12629,32 +12613,6 @@ function projectionSection(title, info, action, ...body) {
     ...body);
 }
 
-// What the definition works out to and where it is used, beside the
-// editor: the query always, the checks once it is saved, who reads it
-// and what binds it behind the Advanced switch.
-function projectionUsage(model, draft, savedName, { advanced, onChecks }) {
-  const block = (title, ...body) => h('div', { class: 'pusage-block' }, h('div', { class: 'pk' }, title), ...body);
-  const checks = savedName ? projectionScenariosFor(model, savedName) : [];
-  const trouble = failingScenarios('projection-scenario-definition', model, checks);
-  const readers = savedName ? projectionReaders(model, savedName) : [];
-  const checksWords = checks.length
-    ? (trouble ? `${trouble} of ${checks.length} failing` : `${checks.length} passing`)
-    : 'none';
-  return h('aside', { class: 'pusage' },
-    block('query', projectionQuerySummary(model, draft, savedName)),
-    savedName ? block('checks', onChecks
-      ? h('button', { type: 'button', class: 'linkish', onclick: onChecks },
-          checks.length ? h('span', { class: 'badge' + (trouble ? '' : ' clear') }, trouble || checks.length) : null,
-          ' ', checksWords)
-      : h('span', { class: 'tiny' }, checksWords)) : null,
-    advanced && savedName ? block('read by', readers.length
-      ? readers.map((command) => h('span', {
-          class: 'chip command linkable', title: 'Open ' + readable(command),
-          onclick: () => { closeForms(); state.slice = command; state.view = 'slice'; render(); },
-        }, readable(command)))
-      : h('span', { class: 'empty' }, '–')) : null);
-}
-
 // The model with `body` in the place of projection `name` – a grouped
 // one's inside its group, so `projectionsOf` reads the draft rather than
 // what is stored. Nothing is written; a draft is asked what it reads.
@@ -12670,40 +12628,48 @@ function modelWithProjection(model, name, body) {
   };
 }
 
-// The query this projection makes, as it stands in the editor: one
-// line saying how much it reads, and the query itself behind the query
-// glyph, drawn as every other query is (_DCB queries, shown_) – a box
-// per call, its values the placeholders a reader fills in. It used to
-// be spelt out in words of its own, always open, which took the column
-// and spoke a notation no other page did. Worked out from the draft,
-// so it moves as the editor does (`projectionPlan` over the model with
-// the draft in place of the stored body).
-function projectionQuerySummary(model, draft, savedName) {
+// The Query tab: the query this projection makes, as it stands in the
+// editor, then who reads it. One line says how much it reads, and the
+// query itself follows, drawn as every other query is (_DCB queries,
+// shown_) – a box per call, its values the placeholders a reader fills
+// in. It sat in a column beside the editor once, the query behind a
+// glyph, which squeezed the editor's event names; a tab has the room.
+// Worked out from the draft, so it moves as the editor does
+// (`projectionPlan` over the model with the draft in place of the
+// stored body).
+function projectionQuery(model, draft, savedName) {
   const name = savedName || draft.name || 'Draft';
+  const readers = savedName ? projectionReaders(model, savedName) : [];
+  const readBy = projectionSection('read by', null, null, readers.length
+    ? h('div', { class: 'row', style: 'flex-wrap:wrap;gap:4px' }, readers.map((command) => h('span', {
+        class: 'chip command linkable', title: 'Open ' + readable(command),
+        onclick: () => { closeForms(); state.slice = command; state.view = 'slice'; render(); },
+      }, readable(command))))
+    : h('span', { class: 'empty' }, 'No command reads it yet.'));
+  const tab = (...query) => h('div', { class: 'peditor' }, h('div', { class: 'pmain' },
+    projectionSection('query', null, queryViewSwitch(), ...query), readBy));
+
   let calls;
   try {
     const withDraft = modelWithProjection(model, name, cleanProjectionBody(draft));
     calls = projectionPlan(withDraft, name).calls;
   } catch (error) {
-    return h('span', { class: 'empty' }, '–');
+    return tab(h('span', { class: 'empty' }, '–'));
   }
-  if (!calls.length) return h('span', { class: 'k small' }, 'reads nothing');
+  if (!calls.length) return tab(h('span', { class: 'k small' }, 'Reads nothing.'));
   const items = calls.flat();
   const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
   const words = [count(calls.length, 'call'), count(uniq(items.flatMap((item) => item.types)).length, 'type'),
     count(uniq(items.flatMap((item) => item.tags)).length, 'tag')].join(' · ');
   const many = calls.length > 1;
-  const body = queryAsJson()
-    ? jsonBlock(calls.map((call, i) => (many ? `// query ${i + 1}\n` : '') + queryJsonText(queryItemsJson(call))).join('\n\n'))
-    : h('div', { class: 'dq' },
-        many ? h('div', { class: 'dq-head' }, h('b', {}, 'head'), ' – taken first: each projection it folds is read up to it') : null,
-        calls.map((call, i) => queryBox(call, 'query', many ? `call ${i + 1} of ${calls.length}` : '1 call')));
-  return h('span', { class: 'pquery' },
-    h('span', { class: 'small' }, words),
-    queryPopover('projection:' + name, 'what this projection queries',
-      h('div', { class: 'row', style: 'justify-content:flex-end;margin-bottom:6px' }, queryViewSwitch()),
-      body,
-      h('div', { class: 'k tiny', style: 'margin-top:6px' }, 'Its values come from whoever reads it – a command, a watch.')));
+  return tab(
+    h('div', { class: 'small', style: 'margin-bottom:8px' }, words),
+    queryAsJson()
+      ? jsonBlock(calls.map((call, i) => (many ? `// query ${i + 1}\n` : '') + queryJsonText(queryItemsJson(call))).join('\n\n'))
+      : h('div', { class: 'dq' },
+          many ? h('div', { class: 'dq-head' }, h('b', {}, 'head'), ' – taken first: each projection it folds is read up to it') : null,
+          calls.map((call, i) => queryBox(call, 'query', many ? `call ${i + 1} of ${calls.length}` : '1 call'))),
+    h('div', { class: 'k tiny', style: 'margin-top:6px' }, 'Its values come from whoever reads it – a command, a watch.'));
 }
 
 // Where a declared projection starts, as one picker: the values of its

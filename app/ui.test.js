@@ -5719,19 +5719,38 @@ check('the reference links only anchors the website defines', () => {
     sandbox.closeForms();
   });
 
-  check('the Advanced switch keeps deriving and who reads it out of the way until asked', () => {
+  check('the Advanced switch keeps deriving out of the way until asked', () => {
     store.set(ADVANCED, 'off');
     const toggle = (root) => findAll(root, (n) => n.tag === 'label' && textOf(n).trim() === 'derived projection').length;
     eq(toggle(editorOf('CourseCapacity')), 0, 'no deriving offered');
-    const off = textOf(editorOf('CourseCapacity'));
-    eq(/read by/i.test(off), false, 'no readers');
-    eq(/query/i.test(off), true, 'the query is always there');
-    eq(off.includes('Course defined'), true, 'with the events it handles');
     store.set(ADVANCED, 'on');
     eq(toggle(editorOf('CourseCapacity')), 1, 'deriving is offered');
-    const on = textOf(editorOf('CourseCapacity'));
-    eq(/read by/i.test(on), true, 'and who reads it is said');
     store.set(ADVANCED, 'off');
+    sandbox.closeForms();
+  });
+
+  check('the query and who reads it are the Query tab\'s, not the editor\'s', () => {
+    store.set(ADVANCED, 'off');
+    const editor = textOf(editorOf('CourseCapacity'));
+    eq(/1 call|read by/i.test(editor), false, 'the editor has neither');
+    const tab = textOf(sandbox.projectionQuery(model(), sandbox.state.projDraft.body, 'CourseCapacity'));
+    eq(/1 call · /.test(tab), true, `the query, summed up: ${tab}`);
+    eq(tab.includes('CourseDefined'), true, 'and drawn, with the events it handles');
+    eq(/read by/i.test(tab) && tab.includes('Subscribe student to course'), true,
+      'who reads it, without the switch');
+    sandbox.closeForms();
+  });
+
+  check('a projection\'s tabs read Definition, Query, Lifecycle, Checks', () => {
+    sandbox.closeForms();
+    sandbox.toggleProjectionRow(model(), 'CourseStatus');
+    const entry = { projection: 'CourseStatus' };
+    const root = sandbox.projectionDetail(model(), entry, { owner: null });
+    eq(findAll(root, (n) => n.tag === 'button' && /\btab\b/.test(n.className || '')).map((n) => textOf(n).match(/^\D+/)[0]),
+      ['Definition', 'Query', 'Lifecycle', 'Checks'], 'in that order');
+    sandbox.state.projTab = 'query';
+    eq(/read by/i.test(textOf(sandbox.projectionDetail(model(), entry, { owner: null }))), true, 'Query opens');
+    sandbox.state.projTab = null;
     sandbox.closeForms();
   });
 
