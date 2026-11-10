@@ -2283,31 +2283,36 @@ check('importing an older model with entities says what became of them', () => {
     sandbox.state.projDraft = null;
   });
 
-  check('"+ member" inside an open row keeps the row open, form shown', () => {
+  check('an enum-valued projection lists no members, but opens the enum to edit them', () => {
     sandbox.state.projDraft = null;
     sandbox.toggleProjectionRow(model(), 'CourseStatus');
-    const chips = sandbox.enumMemberChips(model(), 'CourseStatus');
-    const root = { children: chips };
-    findAll(root, (n) => n.tag === 'button' && textOf(n) === '+ member')[0].onclick();
+    const root = { children: sandbox.projectionFields(model(), sandbox.state.projDraft.body) };
+    eq(findAll(root, (n) => n.tag === 'button' && textOf(n) === '+ member').length, 0,
+      'no member chips in the projection');
+    findAll(root, (n) => n.tag === 'button' && textOf(n) === 'members…')[0]
+      .onclick({ preventDefault() {} });
+    const frame = sandbox.state.defFrames[sandbox.state.defFrames.length - 1];
+    eq(frame && [frame.kind, frame.name], ['custom-type', 'CourseStatus'], 'the enum opens in a modal');
+    sandbox.closeAllDefinitionModals();
     eq(sandbox.state.projDraft && sandbox.state.projDraft.name, 'CourseStatus',
-      'the hosting row survived the click');
-    eq(sandbox.state.addingMember, { type: 'CourseStatus' }, 'and the member form is on');
-    const after = { children: sandbox.enumMemberChips(model(), 'CourseStatus') };
-    eq(findAll(after, (n) => /inline-form/.test(n.className || '')).length, 1,
-      'so the form actually renders where the chips are');
+      'and closing it is back in the row');
     sandbox.closeForms();
   });
 
-  check('renaming a member from inside the row keeps it open the same way', () => {
-    sandbox.state.projDraft = null;
-    sandbox.toggleProjectionRow(model(), 'CourseStatus');
-    const chips = { children: sandbox.enumMemberChips(model(), 'CourseStatus') };
-    findAll(chips, (n) => n.className === 'editable' && textOf(n) === 'Existent')[0].onclick();
-    eq(sandbox.state.projDraft && sandbox.state.projDraft.name, 'CourseStatus',
-      'the hosting row survived the click');
-    eq(sandbox.state.editMember, { where: 'member:CourseStatus', name: 'Existent' },
-      'and the rename form is on');
+  check('an enum-typed event field shows its type, not its members, and the type opens the enum', () => {
     sandbox.closeForms();
+    const [name, event] = Object.entries(model()['event-definitions'])[0];
+    const withStatus = { ...event, properties: [...(event.properties || []), { name: 'status', propertyType: 'CourseStatus' }] };
+    updateDefinition('event-definition', model().id, name, withStatus);
+    const root = sandbox.eventFieldsEditor(model(), name, model()['event-definitions'][name]);
+    eq(findAll(root, (n) => n.tag === 'button' && textOf(n) === '+ member').length, 0, 'no member chips');
+    const link = findAll(root, (n) => /enum-link/.test(n.className || ''));
+    eq(link.map(textOf), ['Course status'], 'the type, on the row itself');
+    link[0].onclick({ stopPropagation() {} });
+    const frame = sandbox.state.defFrames[sandbox.state.defFrames.length - 1];
+    eq(frame && [frame.kind, frame.name], ['custom-type', 'CourseStatus'], 'opening the enum in a modal');
+    sandbox.closeAllDefinitionModals();
+    updateDefinition('event-definition', model().id, name, event);
   });
 
   check('the foot offers no Save or Discard – saving is not a gesture any more', () => {

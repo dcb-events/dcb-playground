@@ -6774,7 +6774,7 @@ function stepTrigger(model, slice) {
         // input *is* is part of reading the command, not machinery. It
         // sits right after the name's fixed-width column – a second
         // column beside the names, not a tag stranded at the far edge.
-        h('span', {
+        enumType ? enumTypeLink(model, enumType, 'type-tag', readable(typeLabel(p))) : h('span', {
           class: 'type-tag', title: 'Rename or retype this input',
           onclick: (e) => { e.stopPropagation(); openMember(where, p.name); },
         }, readable(typeLabel(p))),
@@ -6786,8 +6786,6 @@ function stepTrigger(model, slice) {
             onclick: () => openMember(where, p.name),
           }, 'Edit'),
           h('button', { class: 'btn tiny danger', onclick: () => dropProperty(i) }, '×'))),
-      enumType ? h('div', { class: 'use' },
-        h('span', { class: 'muted' }, 'can be '), ...enumMemberChips(model, enumType)) : null,
     ];
   });
   if (!rows.length) rows.push(h('div', { class: 'empty' }, '–'));
@@ -9674,9 +9672,23 @@ function copyCommandPropertiesIntoEvent(model, commandName, eventName) {
   });
 }
 
-// The members of a string-only enum, wherever a property typed with it
-// is shown – on the value type's own card, or inline in a
-// projection's row. Renaming goes through the model, which rewrites every
+// The type of a property typed with a string-only enum, where the
+// property is edited. Its members are not repeated there – they live
+// on the enum's own card – so the type opens that card in a modal,
+// over the page, for them to be edited in place.
+function enumTypeLink(model, typeName, cls, label) {
+  return h('span', {
+    class: cls + ' enum-link', title: `Edit the members of ${readable(typeName)}`,
+    onclick: (e) => {
+      e.stopPropagation();
+      openDefinitionModal(model, { kind: 'custom-type', name: typeName });
+    },
+  }, label);
+}
+
+// The members of a string-only enum, on its own card – on its page or
+// in the modal a property typed with it opens. Renaming goes through
+// the model, which rewrites every
 // enum-member operand that resolves to *this* type; removing goes
 // through the same guard an ordinary drop does, and refuses while a
 // command still compares against the member.
@@ -9684,19 +9696,7 @@ function enumMemberChips(model, typeName) {
   const body = model['custom-type-definitions'][typeName];
   const members = (body && body.schema && body.schema.enum) || [];
   const where = 'member:' + typeName;
-  // These chips also live inside an open projection row – a
-  // projection whose value is this enum – and that row is where the
-  // member form is about to render. `closeForms` still runs for its
-  // other half (committing pending edits, folding rival forms), but
-  // the hosting row is put back: closing it would collapse the very
-  // place the form appears, which read as the click doing nothing.
-  const openHere = (mutate) => {
-    const hostRow = state.projDraft;
-    closeForms();
-    state.projDraft = hostRow;
-    mutate();
-    render();
-  };
+  const openHere = (mutate) => { closeForms(); mutate(); render(); };
   const chips = members.map((member) => {
     if (editingMember(where, member)) {
       return inlineForm({
@@ -10747,7 +10747,7 @@ function customTypeEditor(model, name, { inModal = false, onRenamed = null } = {
       return [
         qrow('div', { cls: 'erow', key: 'field:' + name + '.' + field.name },
           h('span', { class: 'nm' }, propertyWords(field.name)),
-          h('span', {
+          enumType ? enumTypeLink(model, enumType, 'chip editable', readable(typeLabel(field))) : h('span', {
             class: 'chip editable',
             title: 'Rename or retype this field',
             onclick: () => openMember(where, field.name),
@@ -10757,6 +10757,11 @@ function customTypeEditor(model, name, { inModal = false, onRenamed = null } = {
           h('span', { style: 'flex:1' }),
           reveal(
             h('span', { class: 'tech' }, field.name),
+            // The type opens the enum, so retyping needs a way of its own.
+            enumType ? h('button', {
+              class: 'btn tiny', title: 'Rename or retype this field',
+              onclick: () => openMember(where, field.name),
+            }, 'Edit') : null,
             h('button', {
             class: 'btn tiny danger',
             onclick: () => {
@@ -10768,8 +10773,6 @@ function customTypeEditor(model, name, { inModal = false, onRenamed = null } = {
               });
             },
           }, '×'))),
-        enumType ? h('div', { class: 'use' },
-          h('span', { class: 'muted' }, 'can be '), ...enumMemberChips(model, enumType)) : null,
       ];
     })));
 
@@ -12143,13 +12146,16 @@ function projectionFields(model, draft, { groupName: givenGroup, onNewType, onCh
             : h('span', { class: 'chip' }, 'boolean')),
           fieldLabel('starts at', h('span', { class: 'muted tiny' }, '– its operands\' start')))
       : h('div', { class: 'pfields' },
-          fieldLabel('type', typePicker),
+          fieldLabel('type', h('span', {}, typePicker,
+            // A button, not a span: a click on it inside the label must
+            // not fall through to the picker.
+            enumType ? h('button', {
+              type: 'button', class: 'btn tiny ghost', title: `Edit the members of ${readable(enumType)}`,
+              onclick: (e) => { e.preventDefault(); openDefinitionModal(model, { kind: 'custom-type', name: enumType }); },
+            }, 'members…') : null)),
           fieldLabel('cardinality', cardinalityPicker),
           fieldLabel('starts at', initial.control)),
-    initial ? initial.below : null,
-    enumType && !draft.derived
-      ? h('div', { class: 'use' }, h('span', { class: 'pk' }, 'members '), ...enumMemberChips(model, enumType))
-      : null);
+    initial ? initial.below : null);
 
   // ---- parameters ----
   //
@@ -14583,9 +14589,10 @@ function eventFieldsEditor(model, name, event) {
       },
         h('span', { class: 'nm' }, propertyWords(p.name)),
         ...eventTagToggles(model, name, event, p),
+        enumType ? enumTypeLink(model, enumType, 'chip editable', readable(typeLabel(p))) : null,
         h('span', { class: 'grow', style: 'flex:1' }),
         reveal(
-          h('span', {
+          enumType ? null : h('span', {
             class: 'chip editable', title: 'Rename or retype this field',
             onclick: () => openMember(where, p.name),
           }, readable(typeLabel(p))),
@@ -14598,8 +14605,6 @@ function eventFieldsEditor(model, name, event) {
             class: 'btn tiny danger', title: 'Remove this field',
             onclick: dropField,
           }, '×'))),
-      enumType ? h('div', { class: 'use' },
-        h('span', { class: 'muted' }, 'can be '), ...enumMemberChips(model, enumType)) : null,
     ];
   });
 
