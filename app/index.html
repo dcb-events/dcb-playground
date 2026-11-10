@@ -10713,7 +10713,7 @@ function customTypeEditor(model, name, { inModal = false, onRenamed = null } = {
       composite ? null : h('button', {
         type: 'button', class: 'pswitch' + (typeAdvanced(name) ? ' on' : ''),
         'aria-pressed': typeAdvanced(name) ? 'true' : 'false',
-        title: 'Show the JSON Schema, the tag schema and the form',
+        title: 'Show the JSON Schema, the tag schema, the form and @sensitive',
         onclick: () => setTypeAdvanced(name, !typeAdvanced(name)),
       }, h('span', { class: 'track' }, h('span', { class: 'knob' })), 'Advanced'),
       reveal(h('button', {
@@ -10727,8 +10727,9 @@ function customTypeEditor(model, name, { inModal = false, onRenamed = null } = {
     const notes = definitionNotes(body, inModal ? {} : { onDescribe: (text) => describeDefinition('custom-type-definition', name, text),
       onNotes: (mutate) => patch('custom-type-definition', name, mutate),
       // A value is personal data because of what it is: the mark goes
-      // on a scalar type, never a record or an enum.
-      marks: !composite && !enumMembersFor(model, name) ? ['sensitive'] : [] });
+      // on a scalar type, never a record or an enum. Rarely set, so it
+      // is offered behind Advanced; a type marked shows it either way.
+      marks: !composite && !enumMembersFor(model, name) && typeAdvanced(name) ? ['sensitive'] : [] });
     if (notes) card.appendChild(notes);
   }
 

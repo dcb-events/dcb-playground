@@ -7767,6 +7767,21 @@ command SignUp(customerId: CustomerId, email: EmailAddress) {
     sandbox.applyModelSource(id, NOTED);
   });
 
+  check('@sensitive is offered behind a type\'s Advanced switch, and shown either way', () => {
+    sandbox.closeForms();
+    sandbox.state.typeAdvanced = {};
+    const box = (tree) => findAll(tree, (n) => n.tag === 'label' && /note-toggle/.test(n.className || '')
+      && textOf(n).includes('@sensitive')).length;
+    const marked = sandbox.customTypeEditor(model(), 'EmailAddress');
+    eq(box(marked), 0, 'no checkbox with the switch off');
+    eq(findAll(marked, (n) => /note-mark/.test(n.className || '') && textOf(n) === 'sensitive').length, 1,
+      'but the mark it carries is shown');
+    eq(box(sandbox.customTypeEditor(model(), 'CustomerId')), 0, 'an unmarked type offers nothing');
+    sandbox.state.typeAdvanced = { CustomerId: true };
+    eq(box(sandbox.customTypeEditor(model(), 'CustomerId')), 1, 'until its switch is on');
+    sandbox.state.typeAdvanced = {};
+  });
+
   check('notes and markers are edited in place, one append each', () => {
     const notesOf = () => findAll(page('slice', () => { sandbox.state.slice = 'SignUp'; sandbox.state.tab = 'definition'; }),
       (n) => n.tag === 'input' && n.attributes.title === 'Empty it to remove the note');

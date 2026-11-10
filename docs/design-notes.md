@@ -2032,7 +2032,8 @@ Artboards: `design/dcb-queries/` (2026-10).
   (`@assumption`, `@external`, `@unresolved`). The markers a kind takes
   are checkboxes: `@deprecated` on an open event, `@sensitive` on a
   scalar type – never a record or an enum, since a value is personal
-  data because of what it is. The model's own carries a description
+  data because of what it is – offered behind the type's Advanced
+  switch, being rare; a type marked shows the mark either way. The model's own carries a description
   only, as the language does. An editor that rebuilds a body carries them over
   (`DEFINITION_NOTE_FIELDS`, `cleanProjectionBody`).
 
