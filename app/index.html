@@ -12156,13 +12156,16 @@ function projectionFields(model, draft, { groupName: givenGroup, onNewType } = {
             : h('span', { class: 'chip' }, 'boolean')),
           fieldLabel('starts at', h('span', { class: 'muted tiny' }, '– its operands\' start')))
       : h('div', { class: 'pfields' },
-          fieldLabel('type', h('span', {}, typePicker,
-            // A button, not a span: a click on it inside the label must
-            // not fall through to the picker.
-            enumType ? h('button', {
-              type: 'button', class: 'btn tiny ghost', title: `Edit the members of ${readable(enumType)}`,
-              onclick: (e) => { e.preventDefault(); openDefinitionModal(model, { kind: 'custom-type', name: enumType }); },
-            }, 'members…') : null)),
+          h('label', { class: 'pfield' },
+            h('span', { class: 'pk', style: 'display:flex;align-items:center;gap:6px' }, 'type',
+              // A button, not a span: a click on it inside the label must
+              // not fall through to the picker.
+              enumType ? h('button', {
+                type: 'button', class: 'btn tiny ghost', style: 'padding:0 4px;line-height:1.3',
+                title: `Edit the members of ${readable(enumType)}`,
+                onclick: (e) => { e.preventDefault(); openDefinitionModal(model, { kind: 'custom-type', name: enumType }); },
+              }, 'members…') : null),
+            typePicker),
           fieldLabel('cardinality', cardinalityPicker),
           fieldLabel('starts at', initial.control)),
     initial ? initial.below : null);
