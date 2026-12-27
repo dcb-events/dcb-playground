@@ -1576,11 +1576,10 @@ Artboards: `design/dcb-queries/` (2026-10).
   2. A store port in the DCB specification's shapes (query items,
      sequenced events, an append condition with `after`, an integrity
      failure), and the decision cycle around `evDecideThroughPort` –
-     head or reads, the condition, a derived projection cut off at
-     head – as `handleCommand` and `projectFromStore` (evaluate.js),
+     head or reads, the condition, a derived projection as of one
+     position – as `handleCommand` and `projectFromStore` (evaluate.js),
      with a trace, and `memoryStore`. The runtime's `runtime.js`
-     shrinks to the adapter (positions as BigInt, field names, jco's
-     error payloads).
+     shrinks to the adapter (field names, jco's error payloads).
   3. The OpenAPI builder (the runtime's `contract.js`) moves here.
   4. The playground: the store trace per command, Export OpenAPI, and
      `executionBlockers` as a severity of its own above the
@@ -1608,6 +1607,14 @@ Artboards: `design/dcb-queries/` (2026-10).
   plan – head exactly when the plan says, no restart, no call beyond
   the planned ones. The plan shares the calls' shape, not their
   values: it is not the planned rounds deferred below.
+- **Positions are opaque (2026-12).** The DCB HTTP API makes a position
+  a string only the store can order, so nothing here compares or counts
+  with one: `after` is head or the position of the answer's last event,
+  handed back as it came. The one comparison there was cut a derived
+  projection's reads off at head. It now asks for all its operands in
+  one call instead, which is as of one moment by itself and saves the
+  head and a call per operand. A test runs the scenarios against a store
+  whose positions are strings in no useful order.
 - **Weighed and deferred.** An asynchronous evaluator, or planned
   rounds computed before evaluating, so a browser could talk to a
   real store directly: only if that becomes a goal.
