@@ -25,6 +25,7 @@
 // Around it, the cycle against a whole DCB event store – head, reads,
 // the append and its condition – is `handleCommand` and
 // `projectFromStore`, one attempt each (_Through a store_, below).
+// A consumer that keeps following one folds in steps: `resumableFold`.
 //
 // **Closures, not generated code.** Every handler compiles to a small
 // JavaScript function `(state, event, args) => state`, one per handler
@@ -459,20 +460,27 @@ function evCompileTargetAfresh(model, target, label) {
     ? (state) => (state === null || state === undefined ? state : state[script.exposes])
     : (state) => state;
 
+  // A script may change its state in place; the initial one is shared
+  // by every fold of this compiled target, so each starts from a copy.
+  const start = () => (script ? deepClone(initial) : initial);
+  const step = (state, event, args, tags) => {
+    const handle = steps.get(event.type);
+    return handle ? handle(state, event, args || {}, tags || {}) : state;
+  };
+  const valueOf = (state) => evNormalize(expose(state));
   const run = (events, args, tags) => {
-    // A script may change its state in place; the initial one is shared
-    // by every fold of this compiled target, so each starts from a copy.
-    let state = script ? deepClone(initial) : initial;
-    for (const event of events) {
-      const step = steps.get(event.type);
-      if (step) state = step(state, event, args || {}, tags || {});
-    }
+    let state = start();
+    for (const event of events) state = step(state, event, args, tags);
     return state;
   };
 
   return {
     types: [...steps.keys()],
-    fold: (events, args, tags) => evNormalize(expose(run(events, args, tags))),
+    // The fold in its parts, for `resumableFold`.
+    start,
+    step,
+    valueOf,
+    fold: (events, args, tags) => valueOf(run(events, args, tags)),
     // The same fold read before `exposes` trims it: the whole state,
     // bookkeeping included. Hidden from conditions – a statement about
     // the boundary, not about the person watching the script work.
@@ -499,7 +507,8 @@ function evCompileTargetAfresh(model, target, label) {
 // choice the playground already makes for its own state, and it stays
 // until something measured says otherwise – an incremental fold only
 // helps scrubbing forwards, and pays for it with a snapshot regime that
-// a replay does not need.
+// a replay does not need. A consumer that follows a real store does
+// need it, and gets the same fold in steps: `resumableFold`, below.
 // ============================================================
 
 // One property of one entity instance – the projection it binds, read
@@ -589,7 +598,7 @@ function evWithExplicitOptionals(model, event) {
 function foldProjection(model, events, projectionName, read, seen = []) {
   const projection = evOwn(model['projection-definitions'], projectionName);
   if (projection && derivedOf(projection)) {
-    return evDeriveProjection(model, events, projectionName, read, seen);
+    return evDeriveProjection(model, projectionName, read, seen, (...operand) => foldProjection(model, events, ...operand));
   }
   const { compiled, selected, args, tags } = evProjectionFold(model, events, projectionName, read);
   return compiled.fold(selected, args, tags);
@@ -600,7 +609,7 @@ function foldProjectionState(model, events, projectionName, read) {
   if (projection && derivedOf(projection)) {
     // A derived projection keeps no bookkeeping: its whole state is
     // the one value its predicate or computation yields.
-    return evDeriveProjection(model, events, projectionName, read);
+    return evDeriveProjection(model, projectionName, read, [], (...operand) => foldProjection(model, events, ...operand));
   }
   const { compiled, selected, args, tags } = evProjectionFold(model, events, projectionName, read);
   return compiled.foldState(selected, args, tags);
@@ -613,7 +622,19 @@ function foldProjectionState(model, events, projectionName, read) {
 // parameter is the value the read gave it, and the predicate decides,
 // or the operator computes. `seen` is the cycle guard – a value derived through itself
 // has nowhere to start, and the advisory said so before this error does.
-function evDeriveProjection(model, events, projectionName, read, seen = []) {
+// `valueOf(projectionName, read, seen)` is how an operand's projection
+// gets its value: folded from a log, or read off a state kept elsewhere.
+function evDeriveProjection(model, projectionName, read, seen, valueOf) {
+  const { derived, sides } = evDerivedSides(model, projectionName, read, seen);
+  const [left, right] = sides.map((side) => (side.read
+    ? valueOf(side.projection, side.read, [...seen, projectionName]) : side.value));
+  if (derivedComputes(derived)) return evApplyOperator(projectionName, derived, left, right);
+  return evApplyPredicate(derived, left, right);
+}
+
+// The two sides of a derived projection as this read makes them, left
+// first: a `{value}`, or the `{projection, read}` that has it.
+function evDerivedSides(model, projectionName, read, seen) {
   if (seen.includes(projectionName)) {
     fail(`Projection "${projectionName}" derives from itself – a cycle has no value to start from.`);
   }
@@ -633,20 +654,16 @@ function evDeriveProjection(model, events, projectionName, read, seen = []) {
   };
   const literal = (value) => (operandSource(value) === 'parameter' ? parameter(value)
     : operandSource(value) === 'tag-literal' ? value.tagValue : evNormalize(value));
-  const readOperand = (operand) => {
-    if (operandSource(operand) === 'parameter') return parameter(operand);
-    if (operandSource(operand) !== 'projection-read') return evNormalize(operand);
+  const sideOf = (operand) => {
+    if (operandSource(operand) === 'parameter') return { value: parameter(operand) };
+    if (operandSource(operand) !== 'projection-read') return { value: evNormalize(operand) };
     const args = {};
     for (const [name, argument] of Object.entries(operand.arguments || {})) args[name] = literal(argument);
     const tags = {};
     for (const [name, value] of readTagEntries(operand)) tags[name] = literal(value);
-    return foldProjection(model, events, operand.projection, { tags, args }, [...seen, projectionName]);
+    return { projection: operand.projection, read: { tags, args } };
   };
-
-  const left = readOperand(derived.leftHandSide);
-  const right = readOperand(derived.rightHandSide);
-  if (derivedComputes(derived)) return evApplyOperator(projectionName, derived, left, right);
-  return evApplyPredicate(derived, left, right);
+  return { derived, sides: [sideOf(derived.leftHandSide), sideOf(derived.rightHandSide)] };
 }
 
 // One computation over two numbers. A null side yields null – "not
@@ -684,6 +701,78 @@ function evProjectionFold(model, events, projectionName, read) {
     selected,
     args: (read && read.args) || {},
     tags: evScriptTags(model, projectionName, read),
+  };
+}
+
+// The same fold in steps, for a consumer that follows a store and must
+// not replay it for every event – a dashboard over a real one:
+//
+//   { query, start, step(state, event) → state, value(state) }
+//
+// `params` are the read's tags and arguments by name, as
+// `projectFromStore` takes them. `query` is what to read, in the order
+// the store gives it. `step` takes one stored event – `{type, data,
+// tags}`, the tags as stored – and returns the state after it; an event
+// the query does not match leaves the state as it was, so one stream may
+// feed many folds. A state is data: it may be kept as JSON and resumed
+// from later, together with the position of the last event stepped over,
+// which is the caller's to remember. It holds one entry per projection
+// folded in the end, so a derived projection – never folded itself –
+// resumes like any other, and always reads its operands as of one event.
+//
+// A state is worth keeping only as long as the model says the same, and
+// only the caller knows that.
+function resumableFold(model, projectionName, params) {
+  const body = evOwn(model['projection-definitions'], projectionName);
+  if (!body) fail(`This model has no projection "${projectionName}".`);
+  const top = { tags: {}, args: {} };
+  for (const tag of projectionTagParams(body)) top.tags[tag.name] = evOwn(params || {}, tag.name);
+  for (const argument of body.arguments || []) top.args[argument.name] = evOwn(params || {}, argument.name);
+
+  const folds = [];
+  const places = new Map();
+  const placeOf = (name, read) => JSON.stringify([name, read.tags, read.args]);
+  const collect = (name, read, seen) => {
+    const projection = evOwn(model['projection-definitions'], name);
+    if (projection && derivedOf(projection)) {
+      for (const side of evDerivedSides(model, name, read, seen).sides) {
+        if (side.read) collect(side.projection, side.read, [...seen, name]);
+      }
+      return;
+    }
+    if (places.has(placeOf(name, read))) return;
+    const queryTags = projectionQueryTags(model, name, read);
+    const compiled = evCompileTarget(model, projection, `projection "${name}"`);
+    places.set(placeOf(name, read), folds.length);
+    folds.push({ compiled, queryTags, args: read.args, tags: evScriptTags(model, name, read) });
+  };
+  collect(projectionName, top, []);
+
+  // One item per tag set, as a read through rounds merges them.
+  const items = new Map();
+  for (const { compiled, queryTags } of folds) {
+    if (!compiled.types.length) continue;
+    const tags = [...queryTags].sort();
+    const key = JSON.stringify(tags);
+    if (!items.has(key)) items.set(key, { types: new Set(), tags });
+    for (const type of compiled.types) items.get(key).types.add(type);
+  }
+  const valueIn = (state) => function valueOf(name, read, seen) {
+    const projection = evOwn(model['projection-definitions'], name);
+    if (derivedOf(projection)) return evDeriveProjection(model, name, read, seen, valueOf);
+    const at = places.get(placeOf(name, read));
+    return folds[at].compiled.valueOf(state[at]);
+  };
+  return {
+    query: [...items.values()].map(({ types, tags }) => ({ types: [...types].sort(), tags })),
+    start: folds.map(({ compiled }) => compiled.start()),
+    step(state, event) {
+      const explicit = evWithExplicitOptionals(model, event);
+      const carried = new Set(event.tags || []);
+      return folds.map(({ compiled, queryTags, args, tags }, at) => (
+        queryTags.every((tag) => carried.has(tag)) ? compiled.step(state[at], explicit, args, tags) : state[at]));
+    },
+    value: (state) => evNormalize(valueIn(state)(projectionName, top, [])),
   };
 }
 
@@ -1772,6 +1861,7 @@ if (typeof module !== 'undefined' && module.exports) {
     runProjectionScenario,
     handleCommand,
     projectFromStore,
+    resumableFold,
     memoryStore,
   };
 }
