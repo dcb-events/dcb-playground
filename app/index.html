@@ -12033,8 +12033,8 @@ function projectionUsage(model, draft, savedName, { entityName, advanced, onChec
 
 // The query this projection makes, as it stands in the editor: one
 // line saying how much it reads, and the query itself behind the query
-// glyph, drawn as every other query is (_DCB queries, shown_) – a box
-// per call, its values the placeholders a reader fills in. It used to
+// glyph, drawn as every other query is (_DCB queries, shown_) – one box,
+// its values the placeholders a reader fills in. It used to
 // be spelt out in words of its own, always open, which took the column
 // and spoke a notation no other page did. Worked out from the draft,
 // so it moves as the editor does (`projectionPlan` over the model with
@@ -12056,12 +12056,9 @@ function projectionQuerySummary(model, draft, savedName) {
   const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
   const words = [count(calls.length, 'call'), count(uniq(items.flatMap((item) => item.types)).length, 'type'),
     count(uniq(items.flatMap((item) => item.tags)).length, 'tag')].join(' · ');
-  const many = calls.length > 1;
   const body = queryAsJson()
-    ? jsonBlock(calls.map((call, i) => (many ? `// query ${i + 1}\n` : '') + queryJsonText(queryItemsJson(call))).join('\n\n'))
-    : h('div', { class: 'dq' },
-        many ? h('div', { class: 'dq-head' }, h('b', {}, 'head'), ' – taken first: each projection it folds is read up to it') : null,
-        calls.map((call, i) => queryBox(call, 'query', many ? `call ${i + 1} of ${calls.length}` : '1 call')));
+    ? jsonBlock(queryJsonText(queryItemsJson(items)))
+    : h('div', { class: 'dq' }, queryBox(items, 'query', '1 call'));
   return h('span', { class: 'pquery' },
     h('span', { class: 'small' }, words),
     queryPopover('projection:' + name, 'what this projection queries',
@@ -15986,10 +15983,9 @@ function projectionWatchCard(model, watch) {
   const projection = model['projection-definitions'][watch.projection];
   // The query this watch actually runs, with the watched values in it –
   // not `<courseId>` but `course:c1`: the reads the fold makes of the
-  // store, traced (`projectFromStore`), not a description of them. A
-  // derived projection folds each operand on its own, so it shows one
-  // call per read. Worked out only while the popover is open: a card
-  // repaints on every move of the playhead.
+  // store, traced (`projectFromStore`), not a description of them. Worked
+  // out only while the popover is open: a card repaints on every move of
+  // the playhead.
   const queryKey = 'watch:' + watchKey(watch);
   const queryIcon = projection ? queryPopover(queryKey, 'what this watch queries',
     state.queryPop === queryKey ? watchQuery(model, watch) : null) : null;
