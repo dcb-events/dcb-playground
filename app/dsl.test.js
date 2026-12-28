@@ -1894,6 +1894,19 @@ check('a group and its projections are renamed wherever they are named', () => {
     '"Remaining" cannot name a projection: a projection in a group is lowerCamel, letters and digits.', 'and lowercase');
 });
 
+check('a built-in time type is renamed no more than integer is', () => {
+  const text = 'model "Times"\ntag type RoomId = string\ntype Deadline = datetime\n'
+    + 'event Booked { tag roomId: RoomId, until: datetime, length: duration, seats: integer }\n';
+  for (const needle of ['= datetime', ': datetime', ': duration', ': integer']) {
+    eq(renameAt(text, needle, 2, 'Until').error, 'There is nothing here to rename.', needle);
+  }
+  eq(renameAt(text, 'Deadline', 0, 'duration').error, '"duration" is a word of the language.', 'nor is its name taken');
+  eq(renameAt(text, 'length', 0, 'duration').text.includes('duration: duration'), true, 'a property may be called that');
+  const own = 'model "Times"\ntype duration = integer\nevent Booked { length: duration }\n';
+  eq(renameAt(own, 'length: duration', 8, 'Minutes').text, 'model "Times"\ntype Minutes = integer\nevent Booked { length: Minutes }\n',
+    'a declared one, from before 11.0, is the model\'s to rename');
+});
+
 check('a rename refuses what it cannot do exactly', () => {
   const text = modelToSource(buildText().model());
   eq(renameAt(text, 'alias course = Course', 'alias '.length, 'courseId').error,
@@ -4283,7 +4296,7 @@ command Return(memberId: MemberId, bookId: BookId) {
   });
 
   check('G1, G2, G3: every name resolves to a symbol, and a rename follows it inside list and count', () => {
-    const notNames = new Set([...sandbox.SOURCE_KEYWORDS, ...sandbox.SOURCE_BASE_TYPES, 'number', 'pattern', 'minimum', 'data', 'value', 'duration', ...Object.keys(sandbox.SOURCE_ANNOTATIONS)]);
+    const notNames = new Set([...sandbox.SOURCE_KEYWORDS, ...sandbox.SOURCE_BASE_TYPES, 'number', 'pattern', 'minimum', 'data', 'value', 'datetime', 'duration', ...Object.keys(sandbox.SOURCE_ANNOTATIONS)]);
     for (const [label, text] of [['lend', LEND], ['leave', LEAVE], ['nested', NESTED], ['tour', sandbox.SOURCE_REFERENCE_TOUR]]) {
       const { occurrences, ambiguous } = sandbox.sourceSymbols(parseModelSource(text));
       const key = (t) => `${t.line}:${t.col}`;

@@ -377,6 +377,10 @@ const SOURCE_BASE_TYPES = ['string', 'number', 'integer', 'boolean', 'object', '
 // JSON Schema format of the string it is.
 const SOURCE_TIME_FORMATS = { datetime: 'date-time', duration: 'duration' };
 
+// Every type the language brings along: no symbol of a model's, so
+// never renamed, and no name to rename a type to.
+const SOURCE_BUILT_IN_TYPES = [...SOURCE_BASE_TYPES, ...Object.keys(SOURCE_TIME_FORMATS)];
+
 // Which annotation goes on which kind, and the body field it fills –
 // in the order they print. A `flag` takes no text and stores true; a
 // `repeat` is a note (11.0), given once per line and stored as a list.
@@ -4463,7 +4467,11 @@ function sourceSymbols(parsed) {
     return body && Array.isArray(body.properties) ? list(body.properties) : null;
   };
   const typeRef = (token) => {
-    if (token && !SOURCE_BASE_TYPES.includes(token.v)) add(sourceSymbol('type', token.v), token);
+    if (!token) return;
+    // A model from before 11.0 may declare a type `duration` of its own:
+    // that one is a symbol, and renaming it is the way out.
+    const own = Object.keys(SOURCE_TIME_FORMATS).includes(token.v) && has(types, token.v);
+    if (own || !SOURCE_BUILT_IN_TYPES.includes(token.v)) add(sourceSymbol('type', token.v), token);
   };
   const member = (token, name, typeName) => {
     if (!token || typeof name !== 'string') return;
@@ -5020,7 +5028,7 @@ function sourceRenameSymbol(text, parsed, symbol, newName) {
   if (newName === name) return { edits: [] };
   const [rule, why] = SOURCE_RENAME_RULES[kind] || [SOURCE_LOWER_NAME_RE, `${sourceArticle(word)} ${word} starts with a lowercase letter`];
   if (!rule.test(newName)) return { error: `"${newName}" cannot name ${sourceArticle(word)} ${word}: ${why}.` };
-  if (SOURCE_RESERVED_NAMES.includes(newName) || SOURCE_BASE_TYPES.includes(newName)) {
+  if (SOURCE_RESERVED_NAMES.includes(newName) || (kind === 'type' ? SOURCE_BUILT_IN_TYPES : SOURCE_BASE_TYPES).includes(newName)) {
     return { error: `"${newName}" is a word of the language.` };
   }
   const renamed = (s, to) => sourceSymbol(sourceSymbolParts(s).kind, ...sourceSymbolParts(s).names.slice(0, -1), to);
@@ -7060,7 +7068,7 @@ const SOURCE_MONARCH = {
   unicode: true,
   keywords: SOURCE_KEYWORDS,
   statements: SOURCE_STATEMENTS,
-  baseTypes: [...SOURCE_BASE_TYPES, ...Object.keys(SOURCE_TIME_FORMATS)],
+  baseTypes: SOURCE_BUILT_IN_TYPES,
   tokenizer: {
     root: [
       [/@[\p{L}_][\p{L}\p{M}\p{Nd}_]*/, 'annotation'],
