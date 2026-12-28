@@ -1907,6 +1907,41 @@ check('a built-in time type is renamed no more than integer is', () => {
     'a declared one, from before 11.0, is the model\'s to rename');
 });
 
+check('a loop is planned as it reads: what its element names, a query after its source', () => {
+  const model = (steps) => buildText(`model "Loops"
+tag type CustomerId = string
+tag type ShareId = string
+event Shared { tag shareId: ShareId, tag customerId: CustomerId }
+event Ended { tag shareId: ShareId, tag customerId: CustomerId }
+event Closed { tag customerId: CustomerId }
+projection Active (tag customerId: CustomerId, tag shareId: ShareId): boolean = false {
+  on Shared => set true
+  on Ended => set false
+}
+projection Known (tag shareId: ShareId): boolean = false { on Shared => set true }
+projection IsClosed (tag customerId: CustomerId): boolean = false { on Closed => set true }
+command End(customerId: CustomerId, shareIds: ShareId[]) { ${steps} }`).model();
+  const trace = (steps, shares) => {
+    const m = model(steps);
+    const plan = sandbox.commandPlan(sandbox.boundarySummary(m, m['command-definitions'].End));
+    const events = shares.map((shareId) => ({ type: 'Shared', data: { shareId, customerId: 'c' } }));
+    const store = sandbox.memoryStore(events.map((event) => ({ ...event, tags: sandbox.tagsOfEvent(m, event.type, event.data) })));
+    const calls = [];
+    const result = sandbox.handleCommand(m, store, 'End', { customerId: 'c', shareIds: shares }, { trace: calls });
+    eq(result.outcome, 'published', result.message || steps);
+    return [plan.calls.length, calls.map((entry) => entry.call || 'restart').join(' ')];
+  };
+  const ended = 'emit Ended { shareId, customerId }';
+  eq(trace(`for each shareId in Active(customerId, *) { if Known(shareId) is true => ${ended} }`, ['a', 'b']),
+    [2, 'head read read append'], 'a read by the element');
+  eq(trace(`for each shareId in list(Active(customerId, *)) { if Known(shareId) is true => ${ended} }`, ['a']),
+    [2, 'head read read append'], 'over list(…) alike');
+  eq(trace(`for each shareId in shareIds { if Known(shareId) is true => ${ended} }`, ['a', 'b']),
+    [1, 'read append'], 'a list parameter waits for nothing');
+  eq(trace(`for each shareId in Active(customerId, *) { if IsClosed(customerId) is false => ${ended} }`, ['a', 'b']),
+    [1, 'read append'], 'a read inside that names no element is asked with the source');
+});
+
 check('a rename refuses what it cannot do exactly', () => {
   const text = modelToSource(buildText().model());
   eq(renameAt(text, 'alias course = Course', 'alias '.length, 'courseId').error,
