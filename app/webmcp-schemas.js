@@ -319,7 +319,7 @@ const WEBMCP_DEFINITION_SCHEMAS = {
               "description": "The value before any event has been applied. Required on a\ndeclared projection.\n\nFor a numbering this is the first number issued, and the only\nplace a prefix is stated.\n",
               "oneOf": [
                 {
-                  "description": "A literal operand. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
+                  "description": "A literal operand – never `null`, which each place that takes \"no value\"\nlists beside it: a handler's `set null`, a comparison `== null`, an\nemitted optional. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
                   "type": [
                     "string",
                     "number",
@@ -351,7 +351,7 @@ const WEBMCP_DEFINITION_SCHEMAS = {
                   "items": {
                     "oneOf": [
                       {
-                        "description": "A literal operand. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
+                        "description": "A literal operand – never `null`, which each place that takes \"no value\"\nlists beside it: a handler's `set null`, a comparison `== null`, an\nemitted optional. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
                         "type": [
                           "string",
                           "number",
@@ -495,7 +495,7 @@ const WEBMCP_DEFINITION_SCHEMAS = {
                                     ]
                                   },
                                   "tagValue": {
-                                    "description": "A literal operand. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
+                                    "description": "A literal operand – never `null`, which each place that takes \"no value\"\nlists beside it: a handler's `set null`, a comparison `== null`, an\nemitted optional. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
                                     "type": [
                                       "string",
                                       "number",
@@ -589,12 +589,15 @@ const WEBMCP_DEFINITION_SCHEMAS = {
                       ]
                     },
                     {
-                      "description": "A literal operand. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
+                      "description": "A literal operand – never `null`, which each place that takes \"no value\"\nlists beside it: a handler's `set null`, a comparison `== null`, an\nemitted optional. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
                       "type": [
                         "string",
                         "number",
                         "boolean"
                       ]
+                    },
+                    {
+                      "type": "null"
                     },
                     {
                       "type": "object",
@@ -786,7 +789,7 @@ const WEBMCP_DEFINITION_SCHEMAS = {
                                     ]
                                   },
                                   "tagValue": {
-                                    "description": "A literal operand. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
+                                    "description": "A literal operand – never `null`, which each place that takes \"no value\"\nlists beside it: a handler's `set null`, a comparison `== null`, an\nemitted optional. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
                                     "type": [
                                       "string",
                                       "number",
@@ -880,12 +883,15 @@ const WEBMCP_DEFINITION_SCHEMAS = {
                       ]
                     },
                     {
-                      "description": "A literal operand. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
+                      "description": "A literal operand – never `null`, which each place that takes \"no value\"\nlists beside it: a handler's `set null`, a comparison `== null`, an\nemitted optional. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
                       "type": [
                         "string",
                         "number",
                         "boolean"
                       ]
+                    },
+                    {
+                      "type": "null"
                     },
                     {
                       "type": "object",
@@ -1102,12 +1108,15 @@ const WEBMCP_DEFINITION_SCHEMAS = {
                         ]
                       },
                       {
-                        "description": "A literal operand. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
+                        "description": "A literal operand – never `null`, which each place that takes \"no value\"\nlists beside it: a handler's `set null`, a comparison `== null`, an\nemitted optional. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
                         "type": [
                           "string",
                           "number",
                           "boolean"
                         ]
+                      },
+                      {
+                        "type": "null"
                       },
                       {
                         "description": "A record set whole by a handler (11.0): each field of the record\nthe projection holds, by name, from an event field or a literal –\nevery field it requires. Setting fields one at a time, composite\nstate, has no shape.\n",
@@ -1165,7 +1174,7 @@ const WEBMCP_DEFINITION_SCHEMAS = {
                                   ]
                                 },
                                 {
-                                  "description": "A literal operand. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
+                                  "description": "A literal operand – never `null`, which each place that takes \"no value\"\nlists beside it: a handler's `set null`, a comparison `== null`, an\nemitted optional. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
                                   "type": [
                                     "string",
                                     "number",
@@ -1294,12 +1303,15 @@ const WEBMCP_DEFINITION_SCHEMAS = {
                                             ]
                                           },
                                           {
-                                            "description": "A literal operand. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
+                                            "description": "A literal operand – never `null`, which each place that takes \"no value\"\nlists beside it: a handler's `set null`, a comparison `== null`, an\nemitted optional. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
                                             "type": [
                                               "string",
                                               "number",
                                               "boolean"
                                             ]
+                                          },
+                                          {
+                                            "type": "null"
                                           },
                                           {
                                             "description": "A length of time (11.0), spelled `15m`, `24h`, `7d` or `1h30m`: an ISO 8601\nduration of whole days, hours, minutes and seconds, its units as written\n(`PT15M`, `PT24H`, `P7D`, `PT1H30M`). A day is exactly 24 hours; there are\nno years, months or weeks and no sign.\n",
@@ -1439,12 +1451,15 @@ const WEBMCP_DEFINITION_SCHEMAS = {
                                     ]
                                   },
                                   {
-                                    "description": "A literal operand. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
+                                    "description": "A literal operand – never `null`, which each place that takes \"no value\"\nlists beside it: a handler's `set null`, a comparison `== null`, an\nemitted optional. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
                                     "type": [
                                       "string",
                                       "number",
                                       "boolean"
                                     ]
+                                  },
+                                  {
+                                    "type": "null"
                                   },
                                   {
                                     "description": "A record set whole by a handler (11.0): each field of the record\nthe projection holds, by name, from an event field or a literal –\nevery field it requires. Setting fields one at a time, composite\nstate, has no shape.\n",
@@ -1502,7 +1517,7 @@ const WEBMCP_DEFINITION_SCHEMAS = {
                                               ]
                                             },
                                             {
-                                              "description": "A literal operand. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
+                                              "description": "A literal operand – never `null`, which each place that takes \"no value\"\nlists beside it: a handler's `set null`, a comparison `== null`, an\nemitted optional. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
                                               "type": [
                                                 "string",
                                                 "number",
@@ -1608,12 +1623,15 @@ const WEBMCP_DEFINITION_SCHEMAS = {
                                   ]
                                 },
                                 {
-                                  "description": "A literal operand. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
+                                  "description": "A literal operand – never `null`, which each place that takes \"no value\"\nlists beside it: a handler's `set null`, a comparison `== null`, an\nemitted optional. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
                                   "type": [
                                     "string",
                                     "number",
                                     "boolean"
                                   ]
+                                },
+                                {
+                                  "type": "null"
                                 },
                                 {
                                   "description": "A record set whole by a handler (11.0): each field of the record\nthe projection holds, by name, from an event field or a literal –\nevery field it requires. Setting fields one at a time, composite\nstate, has no shape.\n",
@@ -1671,7 +1689,7 @@ const WEBMCP_DEFINITION_SCHEMAS = {
                                             ]
                                           },
                                           {
-                                            "description": "A literal operand. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
+                                            "description": "A literal operand – never `null`, which each place that takes \"no value\"\nlists beside it: a handler's `set null`, a comparison `== null`, an\nemitted optional. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
                                             "type": [
                                               "string",
                                               "number",
@@ -2148,7 +2166,7 @@ const WEBMCP_DEFINITION_SCHEMAS = {
         "description": "The value before any event has been applied. Required on a\ndeclared projection.\n\nFor a numbering this is the first number issued, and the only\nplace a prefix is stated.\n",
         "oneOf": [
           {
-            "description": "A literal operand. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
+            "description": "A literal operand – never `null`, which each place that takes \"no value\"\nlists beside it: a handler's `set null`, a comparison `== null`, an\nemitted optional. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
             "type": [
               "string",
               "number",
@@ -2180,7 +2198,7 @@ const WEBMCP_DEFINITION_SCHEMAS = {
             "items": {
               "oneOf": [
                 {
-                  "description": "A literal operand. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
+                  "description": "A literal operand – never `null`, which each place that takes \"no value\"\nlists beside it: a handler's `set null`, a comparison `== null`, an\nemitted optional. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
                   "type": [
                     "string",
                     "number",
@@ -2324,7 +2342,7 @@ const WEBMCP_DEFINITION_SCHEMAS = {
                               ]
                             },
                             "tagValue": {
-                              "description": "A literal operand. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
+                              "description": "A literal operand – never `null`, which each place that takes \"no value\"\nlists beside it: a handler's `set null`, a comparison `== null`, an\nemitted optional. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
                               "type": [
                                 "string",
                                 "number",
@@ -2418,12 +2436,15 @@ const WEBMCP_DEFINITION_SCHEMAS = {
                 ]
               },
               {
-                "description": "A literal operand. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
+                "description": "A literal operand – never `null`, which each place that takes \"no value\"\nlists beside it: a handler's `set null`, a comparison `== null`, an\nemitted optional. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
                 "type": [
                   "string",
                   "number",
                   "boolean"
                 ]
+              },
+              {
+                "type": "null"
               },
               {
                 "type": "object",
@@ -2615,7 +2636,7 @@ const WEBMCP_DEFINITION_SCHEMAS = {
                               ]
                             },
                             "tagValue": {
-                              "description": "A literal operand. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
+                              "description": "A literal operand – never `null`, which each place that takes \"no value\"\nlists beside it: a handler's `set null`, a comparison `== null`, an\nemitted optional. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
                               "type": [
                                 "string",
                                 "number",
@@ -2709,12 +2730,15 @@ const WEBMCP_DEFINITION_SCHEMAS = {
                 ]
               },
               {
-                "description": "A literal operand. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
+                "description": "A literal operand – never `null`, which each place that takes \"no value\"\nlists beside it: a handler's `set null`, a comparison `== null`, an\nemitted optional. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
                 "type": [
                   "string",
                   "number",
                   "boolean"
                 ]
+              },
+              {
+                "type": "null"
               },
               {
                 "type": "object",
@@ -2931,12 +2955,15 @@ const WEBMCP_DEFINITION_SCHEMAS = {
                   ]
                 },
                 {
-                  "description": "A literal operand. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
+                  "description": "A literal operand – never `null`, which each place that takes \"no value\"\nlists beside it: a handler's `set null`, a comparison `== null`, an\nemitted optional. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
                   "type": [
                     "string",
                     "number",
                     "boolean"
                   ]
+                },
+                {
+                  "type": "null"
                 },
                 {
                   "description": "A record set whole by a handler (11.0): each field of the record\nthe projection holds, by name, from an event field or a literal –\nevery field it requires. Setting fields one at a time, composite\nstate, has no shape.\n",
@@ -2994,7 +3021,7 @@ const WEBMCP_DEFINITION_SCHEMAS = {
                             ]
                           },
                           {
-                            "description": "A literal operand. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
+                            "description": "A literal operand – never `null`, which each place that takes \"no value\"\nlists beside it: a handler's `set null`, a comparison `== null`, an\nemitted optional. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
                             "type": [
                               "string",
                               "number",
@@ -3123,12 +3150,15 @@ const WEBMCP_DEFINITION_SCHEMAS = {
                                       ]
                                     },
                                     {
-                                      "description": "A literal operand. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
+                                      "description": "A literal operand – never `null`, which each place that takes \"no value\"\nlists beside it: a handler's `set null`, a comparison `== null`, an\nemitted optional. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
                                       "type": [
                                         "string",
                                         "number",
                                         "boolean"
                                       ]
+                                    },
+                                    {
+                                      "type": "null"
                                     },
                                     {
                                       "description": "A length of time (11.0), spelled `15m`, `24h`, `7d` or `1h30m`: an ISO 8601\nduration of whole days, hours, minutes and seconds, its units as written\n(`PT15M`, `PT24H`, `P7D`, `PT1H30M`). A day is exactly 24 hours; there are\nno years, months or weeks and no sign.\n",
@@ -3268,12 +3298,15 @@ const WEBMCP_DEFINITION_SCHEMAS = {
                               ]
                             },
                             {
-                              "description": "A literal operand. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
+                              "description": "A literal operand – never `null`, which each place that takes \"no value\"\nlists beside it: a handler's `set null`, a comparison `== null`, an\nemitted optional. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
                               "type": [
                                 "string",
                                 "number",
                                 "boolean"
                               ]
+                            },
+                            {
+                              "type": "null"
                             },
                             {
                               "description": "A record set whole by a handler (11.0): each field of the record\nthe projection holds, by name, from an event field or a literal –\nevery field it requires. Setting fields one at a time, composite\nstate, has no shape.\n",
@@ -3331,7 +3364,7 @@ const WEBMCP_DEFINITION_SCHEMAS = {
                                         ]
                                       },
                                       {
-                                        "description": "A literal operand. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
+                                        "description": "A literal operand – never `null`, which each place that takes \"no value\"\nlists beside it: a handler's `set null`, a comparison `== null`, an\nemitted optional. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
                                         "type": [
                                           "string",
                                           "number",
@@ -3437,12 +3470,15 @@ const WEBMCP_DEFINITION_SCHEMAS = {
                             ]
                           },
                           {
-                            "description": "A literal operand. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
+                            "description": "A literal operand – never `null`, which each place that takes \"no value\"\nlists beside it: a handler's `set null`, a comparison `== null`, an\nemitted optional. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
                             "type": [
                               "string",
                               "number",
                               "boolean"
                             ]
+                          },
+                          {
+                            "type": "null"
                           },
                           {
                             "description": "A record set whole by a handler (11.0): each field of the record\nthe projection holds, by name, from an event field or a literal –\nevery field it requires. Setting fields one at a time, composite\nstate, has no shape.\n",
@@ -3500,7 +3536,7 @@ const WEBMCP_DEFINITION_SCHEMAS = {
                                       ]
                                     },
                                     {
-                                      "description": "A literal operand. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
+                                      "description": "A literal operand – never `null`, which each place that takes \"no value\"\nlists beside it: a handler's `set null`, a comparison `== null`, an\nemitted optional. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
                                       "type": [
                                         "string",
                                         "number",
@@ -3848,7 +3884,7 @@ const WEBMCP_DEFINITION_SCHEMAS = {
                             ]
                           },
                           "tagValue": {
-                            "description": "A literal operand. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
+                            "description": "A literal operand – never `null`, which each place that takes \"no value\"\nlists beside it: a handler's `set null`, a comparison `== null`, an\nemitted optional. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
                             "type": [
                               "string",
                               "number",
@@ -4126,7 +4162,7 @@ const WEBMCP_DEFINITION_SCHEMAS = {
                             ]
                           },
                           "tagValue": {
-                            "description": "A literal operand. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
+                            "description": "A literal operand – never `null`, which each place that takes \"no value\"\nlists beside it: a handler's `set null`, a comparison `== null`, an\nemitted optional. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
                             "type": [
                               "string",
                               "number",
@@ -4371,12 +4407,15 @@ const WEBMCP_DEFINITION_SCHEMAS = {
                               ]
                             },
                             {
-                              "description": "A literal operand. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
+                              "description": "A literal operand – never `null`, which each place that takes \"no value\"\nlists beside it: a handler's `set null`, a comparison `== null`, an\nemitted optional. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
                               "type": [
                                 "string",
                                 "number",
                                 "boolean"
                               ]
+                            },
+                            {
+                              "type": "null"
                             },
                             {
                               "type": "object",
@@ -4603,12 +4642,15 @@ const WEBMCP_DEFINITION_SCHEMAS = {
                               ]
                             },
                             {
-                              "description": "A literal operand. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
+                              "description": "A literal operand – never `null`, which each place that takes \"no value\"\nlists beside it: a handler's `set null`, a comparison `== null`, an\nemitted optional. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
                               "type": [
                                 "string",
                                 "number",
                                 "boolean"
                               ]
+                            },
+                            {
+                              "type": "null"
                             },
                             {
                               "type": "object",
@@ -4830,12 +4872,15 @@ const WEBMCP_DEFINITION_SCHEMAS = {
                                   ]
                                 },
                                 {
-                                  "description": "A literal operand. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
+                                  "description": "A literal operand – never `null`, which each place that takes \"no value\"\nlists beside it: a handler's `set null`, a comparison `== null`, an\nemitted optional. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
                                   "type": [
                                     "string",
                                     "number",
                                     "boolean"
                                   ]
+                                },
+                                {
+                                  "type": "null"
                                 },
                                 {
                                   "type": "object",
@@ -4955,7 +5000,7 @@ const WEBMCP_DEFINITION_SCHEMAS = {
                               "items": {
                                 "oneOf": [
                                   {
-                                    "description": "A literal operand. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
+                                    "description": "A literal operand – never `null`, which each place that takes \"no value\"\nlists beside it: a handler's `set null`, a comparison `== null`, an\nemitted optional. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
                                     "type": [
                                       "string",
                                       "number",
@@ -5156,12 +5201,15 @@ const WEBMCP_DEFINITION_SCHEMAS = {
                             ]
                           },
                           {
-                            "description": "A literal operand. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
+                            "description": "A literal operand – never `null`, which each place that takes \"no value\"\nlists beside it: a handler's `set null`, a comparison `== null`, an\nemitted optional. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
                             "type": [
                               "string",
                               "number",
                               "boolean"
                             ]
+                          },
+                          {
+                            "type": "null"
                           },
                           {
                             "type": "object",
@@ -5371,12 +5419,15 @@ const WEBMCP_DEFINITION_SCHEMAS = {
                                   ]
                                 },
                                 {
-                                  "description": "A literal operand. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
+                                  "description": "A literal operand – never `null`, which each place that takes \"no value\"\nlists beside it: a handler's `set null`, a comparison `== null`, an\nemitted optional. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
                                   "type": [
                                     "string",
                                     "number",
                                     "boolean"
                                   ]
+                                },
+                                {
+                                  "type": "null"
                                 },
                                 {
                                   "type": "object",
@@ -5613,12 +5664,15 @@ const WEBMCP_DEFINITION_SCHEMAS = {
                                     ]
                                   },
                                   {
-                                    "description": "A literal operand. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
+                                    "description": "A literal operand – never `null`, which each place that takes \"no value\"\nlists beside it: a handler's `set null`, a comparison `== null`, an\nemitted optional. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
                                     "type": [
                                       "string",
                                       "number",
                                       "boolean"
                                     ]
+                                  },
+                                  {
+                                    "type": "null"
                                   },
                                   {
                                     "type": "object",
@@ -5845,12 +5899,15 @@ const WEBMCP_DEFINITION_SCHEMAS = {
                                     ]
                                   },
                                   {
-                                    "description": "A literal operand. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
+                                    "description": "A literal operand – never `null`, which each place that takes \"no value\"\nlists beside it: a handler's `set null`, a comparison `== null`, an\nemitted optional. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
                                     "type": [
                                       "string",
                                       "number",
                                       "boolean"
                                     ]
+                                  },
+                                  {
+                                    "type": "null"
                                   },
                                   {
                                     "type": "object",
@@ -6072,12 +6129,15 @@ const WEBMCP_DEFINITION_SCHEMAS = {
                                         ]
                                       },
                                       {
-                                        "description": "A literal operand. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
+                                        "description": "A literal operand – never `null`, which each place that takes \"no value\"\nlists beside it: a handler's `set null`, a comparison `== null`, an\nemitted optional. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
                                         "type": [
                                           "string",
                                           "number",
                                           "boolean"
                                         ]
+                                      },
+                                      {
+                                        "type": "null"
                                       },
                                       {
                                         "type": "object",
@@ -6197,7 +6257,7 @@ const WEBMCP_DEFINITION_SCHEMAS = {
                                     "items": {
                                       "oneOf": [
                                         {
-                                          "description": "A literal operand. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
+                                          "description": "A literal operand – never `null`, which each place that takes \"no value\"\nlists beside it: a handler's `set null`, a comparison `== null`, an\nemitted optional. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
                                           "type": [
                                             "string",
                                             "number",
@@ -6744,7 +6804,7 @@ const WEBMCP_DEFINITION_SCHEMAS = {
               ]
             },
             "tagValue": {
-              "description": "A literal operand. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
+              "description": "A literal operand – never `null`, which each place that takes \"no value\"\nlists beside it: a handler's `set null`, a comparison `== null`, an\nemitted optional. Declared as a type union rather than a\n`oneOf` of separate types: an integer satisfies both `integer`\nand `number`, which makes a `oneOf` over both reject every whole\nnumber.\n",
               "type": [
                 "string",
                 "number",

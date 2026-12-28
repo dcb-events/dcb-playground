@@ -4787,6 +4787,10 @@ function loopProblem(model, body, loop) {
     if ((body.boundary || []).some((b) => b && b.alias === name)) return `${label} already names an alias, "${name}" – a loop's name is its own.`;
   }
   if (uniq(names).length !== names.length) return `${label} names one thing twice.`;
+  // Said last: a loop over the wrong thing is the bigger mistake.
+  const malformed = names.find((name) => !CAMEL_RE.test(name));
+  const misnamed = malformed === undefined ? null
+    : `${label}: a loop's name "${malformed}" must be camelCase, at least two characters.`;
   const source = loop.in;
   const text = `${label} in ${operandText(source)}`;
   if (operandSource(source) === 'projection-read' && openTagNames(source).length) {
@@ -4794,7 +4798,7 @@ function loopProblem(model, body, loop) {
     if (open !== names.length) {
       return `${text} leaves ${open} tag${open === 1 ? '' : 's'} open but names ${names.length} – one name per open tag.`;
     }
-    return null;
+    return misnamed;
   }
   // `list(P(x, *))` (G1) is a list like any other – one name.
   const listed = operandSource(source) === 'collection' && source.collect === 'list';
@@ -4808,7 +4812,7 @@ function loopProblem(model, body, loop) {
   if (names.length !== 1) {
     return `${text} names ${names.length} – a list's element takes one name; two names are for two open tags.`;
   }
-  return null;
+  return misnamed;
 }
 
 // Why a step cannot stand inside a loop – or null. A loop emits: its
@@ -4886,6 +4890,9 @@ function collectionProblem(model, operand, where, parameterSide = () => null, al
   }
   if (operand.where === undefined) return null;
   for (const leaf of conditionLeaves(operand.where)) {
+    if (Array.isArray(leaf.rightHandSide) && leaf.rightHandSide.includes(null)) {
+      return `${where} has a where that lists null – a membership list may not hold "no value". Compare with it on its own, value == null.`;
+    }
     for (const side of conditionOperands(leaf).flatMap((o) => (Array.isArray(o) ? o : [o]))) {
       const source = operandSource(side);
       const aliasValue = aliases && source === 'alias-property' && side.property === undefined && side.arguments === undefined;
