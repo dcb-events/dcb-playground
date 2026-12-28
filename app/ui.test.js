@@ -153,7 +153,7 @@ function build(index) {
 // ---------------------------------------------------------------
 {
   const { operandPicker, draftOperand, eventFieldChoice } = sandbox;
-  const capacity = eventFieldChoice({ name: 'capacity' });
+  const capacity = eventFieldChoice({ operand: { eventProperty: 'capacity' }, name: 'capacity' });
 
   check('a lone literal row is just its box, and the draft is a literal', () => {
     const draft = { value: '' };
@@ -178,6 +178,25 @@ function build(index) {
     const out = operandPicker([capacity], draft, 'value');
     eq(out.map((n) => n.tag), ['select'], 'a picker, the first row showing');
     eq(draft.value, capacity[0], 'and the first row picked');
+  });
+
+  check('a field of a record is offered, and painting the editor keeps it', () => {
+    const { id, model } = build(sandbox.PREDEFINED_MODELS.findIndex((m) => m.slug === 'course-simple'));
+    sandbox.setActiveModelId(id);
+    sandbox.applyModelSource(id, sandbox.modelToSource(model())
+      + '\nrecord Contract { kind: string, number: integer }\n'
+      + '\nevent ContractImported { contract: Contract }\n'
+      + '\nuntagged projection ContractKind: string = null {\n  on ContractImported => set event.data.contract.kind\n}\n');
+    const projection = () => model()['projection-definitions'].ContractKind;
+    const offered = sandbox.handlerValueChoices(model(), projection(), model()['event-definitions'].ContractImported, 'set');
+    eq(offered.map(([value]) => value).filter((value) => !value.includes('successor')),
+      ['{"eventProperty":"contract","property":"kind"}'], 'the field of the right type');
+    eq(sandbox.operandWords(projection().handlers[0].value), 'event.data.contract.kind', 'in words');
+    sandbox.state.view = 'projections';
+    sandbox.state.projDraft = { name: 'ContractKind', body: projectionDraftFrom(projection()) };
+    sandbox.state.projTab = 'definition';
+    sandbox.renderProjections(model(), sandbox.document.createElement('div'));
+    eq(cleanProjectionBody(sandbox.state.projDraft.body).handlers, projection().handlers, 'painting it changed nothing');
   });
 
   check('an id field is offered to a string projection, and painting the editor keeps a stored field', () => {

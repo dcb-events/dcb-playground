@@ -307,7 +307,15 @@ function evEventsTagged(model, events, tags) {
 function evCompileHandlerOperand(operand) {
   switch (operandSource(operand)) {
     case 'event-property':
-      return (state, event) => evOwn(event.data, operand.eventProperty);
+      if (operand.property === undefined) return (state, event) => evOwn(event.data, operand.eventProperty);
+      // A field of a record – of a list of them, every element's, as a
+      // command's parameter reads.
+      return (state, event) => {
+        const held = evOwn(event.data, operand.eventProperty);
+        return Array.isArray(held)
+          ? held.map((element) => evOwn(element, operand.property))
+          : evOwn(held, operand.property);
+      };
     case 'current-value':
       return (state) => state;
     case 'successor': {

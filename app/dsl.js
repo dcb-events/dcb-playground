@@ -748,6 +748,12 @@ function parseModelSourceText(text, options) {
       const property = ident('an event property');
       const operand = { eventProperty: property.v };
       mark(operand, 'eventProperty', property);
+      if (accept('.')) {
+        const field = ident('a record field');
+        operand.property = field.v;
+        mark(operand, 'property', field);
+        if (is('.')) fail('A value reaches one field of a record – a field is never a record itself.');
+      }
       return operand;
     }
     if (accept('currentValue')) return { currentValue: true };
@@ -2032,8 +2038,9 @@ function sourceRead(read, names, operand) {
 function sourceHandlerOperand(operand) {
   if (operand && typeof operand === 'object' && !Array.isArray(operand)) {
     const keys = Object.keys(operand);
-    if (keys.length === 1 && operand.eventProperty !== undefined) {
-      return `event.data.${sourceRef(operand.eventProperty, 'event property')}`;
+    if (operand.eventProperty !== undefined && keys.every((k) => k === 'eventProperty' || k === 'property')) {
+      const field = operand.property === undefined ? '' : `.${sourceRef(operand.property, 'record field')}`;
+      return `event.data.${sourceRef(operand.eventProperty, 'event property')}${field}`;
     }
     if (keys.length === 1 && operand.currentValue === true) return 'currentValue';
     if (keys.length === 1 && operand.successor !== undefined) return `successor(${sourceHandlerOperand(operand.successor)})`;
@@ -3253,8 +3260,13 @@ function sourceSymbols(parsed) {
 
   // ---------- projections ----------
   const handlerValue = (value, typeName, event) => {
-    if (has(value, 'eventProperty')) add(sourceSymbol('eventProperty', event, value.eventProperty), slotsOf(value).eventProperty);
-    else if (has(value, 'successor')) handlerValue(value.successor, typeName, event);
+    if (has(value, 'eventProperty')) {
+      add(sourceSymbol('eventProperty', event, value.eventProperty), slotsOf(value).eventProperty);
+      const carried = list(own(events, event) && own(events, event).properties).find((p) => p && p.name === value.eventProperty);
+      if (value.property !== undefined && carried) {
+        add(sourceSymbol('field', carried.propertyType, value.property), slotsOf(value).property);
+      }
+    } else if (has(value, 'successor')) handlerValue(value.successor, typeName, event);
     else literal(value, typeName);
   };
   for (const [name, body] of Object.entries(projections)) {
@@ -4256,6 +4268,16 @@ function sourceCompletions(text, line, col, { model = null, experimental = true 
       for (const p of list(event && event.properties)) push(p.name, 'eventProperty', typeText(p), { sort: 0 });
       return done();
     }
+    // One hop further: the fields of a record the event carries.
+    if (k === 'projection' || k === 'successor') {
+      const path = s.slice(-6).map(v);
+      if (path[0] === 'event' && path[2] === 'data' && path[3] === '.') {
+        const event = def('event-definition', k === 'projection' ? v(s[1]) : frame.event);
+        const carried = list(event && event.properties).find((p) => p.name === path[4]);
+        for (const f of (carried && recordFields(carried.propertyType)) || []) push(f.name, 'field', f.propertyType, { sort: 0 });
+        return done();
+      }
+    }
     if (commandName) return dotted(commandScope(commandName));
     if (frame.decl && frame.decl.keyword === 'projection') {
       const parameter = projectionParameters(frame.decl.name).find((p) => p.name === v(s[s.length - 2]));
@@ -4726,7 +4748,8 @@ event MemberJoined { tag memberId: MemberId, name: string }
 // the type it holds ("X[]" for a list) and its initial value.
 // Each arm is "on Event => <operation>": set a value, increment /
 // decrement an integer, append / remove a list element. A value is
-// a literal, an enum member, event.data.<property> or
+// a literal, an enum member, event.data.<property>, one field of a
+// record, event.data.<property>.<field>, or
 // successor(event.data.<property>) (the next identifier: c1 -> c2).
 projection BookStatus (tag bookId: BookId): BookStatus = Unknown {
   on BookAdded => set Available

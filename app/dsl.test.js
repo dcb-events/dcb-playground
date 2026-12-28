@@ -1488,6 +1488,75 @@ check('a rename reaches into scenarios', () => {
   eq(projection.includes('then rejected "Course already exists"'), true, 'a refusal names its message, which no rename touches');
 });
 
+// A handler reads one field of a record its event carries (11.0), the
+// hop a command's parameter has.
+const CONTRACTS = [
+  'model "Contracts"',
+  'tag type ContractId = string',
+  'record Contract { kind: string, number: integer }',
+  'event ContractImported { tag contractId: ContractId, contract: Contract }',
+  'tag type BatchId = string',
+  'event ContractsImported { tag batchId: BatchId, contracts: Contract[] }',
+  'projection ContractKind (tag contractId: ContractId): string = null {',
+  '  on ContractImported => set event.data.contract.kind',
+  '}',
+  'untagged projection NextNumber: integer = 1 {',
+  '  on ContractImported => set successor(event.data.contract.number)',
+  '}',
+  'untagged projection Kinds: string[] = [] {',
+  '  on ContractImported => append event.data.contract.kind',
+  '  on ContractsImported => append event.data.contracts.kind',
+  '}',
+  '',
+].join('\n');
+
+check('a handler reads one field of a record the event carries', () => {
+  const parsed = parseModelSource(CONTRACTS);
+  eq(parsed.diagnostics, [], 'it reads');
+  eq(parsed.collections['projection-definition'].ContractKind.handlers[0].value,
+    { eventProperty: 'contract', property: 'kind' }, 'as a property and its field');
+  const id = sandbox.createDcbModel('Contracts');
+  applyModelSource(id, CONTRACTS);
+  const model = () => projectState()[id];
+  eq(sandbox.modelAdvisories(model()), [], 'advisory-clean');
+  const printed = modelToSource(model());
+  for (const operand of ['set event.data.contract.kind', 'set successor(event.data.contract.number)', 'append event.data.contracts.kind']) {
+    eq(printed.includes(operand), true, `${operand} is printed as written`);
+  }
+  const log = [
+    { type: 'ContractImported', data: { contractId: 'c1', contract: { kind: 'lease', number: 7 } } },
+    { type: 'ContractsImported', data: { batchId: 'b1', contracts: [{ kind: 'sale', number: 8 }, { kind: 'loan', number: 9 }] } },
+  ];
+  eq(sandbox.foldProjection(model(), log, 'ContractKind', { tags: { contractId: 'c1' } }), 'lease', 'the field');
+  eq(sandbox.foldProjection(model(), log, 'NextNumber', {}), 8, 'its successor');
+  eq(sandbox.foldProjection(model(), log, 'Kinds', {}), ['lease', 'sale', 'loan'], 'of a list, one per element');
+
+  sandbox.renameMember('custom-type-definition', id, 'Contract', 'field', 'kind', 'category');
+  sandbox.renameMember('event-definition', id, 'ContractImported', 'property', 'contract', 'imported');
+  const renamed = modelToSource(model());
+  eq(renamed.includes('set event.data.imported.category'), true, 'both names follow a rename');
+  eq(renamed.includes('append event.data.contracts.category'), true, 'the field in every handler');
+});
+
+check('a handler\'s field has to be one the record has, and only one deep', () => {
+  const message = (value) => {
+    const id = sandbox.createDcbModel('Contracts');
+    try { applyModelSource(id, swap(CONTRACTS, 'set event.data.contract.kind', `set ${value}`)); } catch (error) { return error.message; }
+    return sandbox.modelAdvisories(projectState()[id]).map((a) => a.message || String(a)).join(' ');
+  };
+  eq(message('event.data.contract.colour').includes('"Contract" has no field "colour"'), true, message('event.data.contract.colour'));
+  eq(message('event.data.contractId.kind').includes('which has no fields'), true, message('event.data.contractId.kind'));
+  const deep = parseModelSource(swap(CONTRACTS, 'set event.data.contract.kind', 'set event.data.contract.kind.name'));
+  eq(deep.diagnostics.map((d) => d.message), ['A value reaches one field of a record – a field is never a record itself.'], 'no path');
+});
+
+check('completion and rename know the fields of a record in a handler', () => {
+  eq(completeAt(swap(CONTRACTS, 'set event.data.contract.kind', 'set event.data.contract.|')).labels, ['kind', 'number'], 'its fields');
+  eq(completeAt(swap(CONTRACTS, 'successor(event.data.contract.number)', 'successor(event.data.contract.|)')).labels, ['kind', 'number'], 'in a successor');
+  const { text } = renameAt(CONTRACTS, 'record Contract { kind', 'record Contract { '.length, 'category');
+  eq(text.includes('set event.data.contract.category'), true, 'renamed where it is read');
+});
+
 check('completion knows an event\'s payload in a handler', () => {
   const text = modelToSource(build(ENTITIES).model());
   const handler = swap(text, 'on CourseDefined => set event.data.capacity', 'on CourseDefined => set event.|');

@@ -1190,7 +1190,7 @@ function findReferencers(model, targetKind, targetName) {
 //
 // Command operands:  {parameterName} | {alias, property?} | {enumMember} | literal
 //                    | {projection, tags?, arguments?} (a read in place)
-// Handler operands:  {eventProperty} | {currentValue} | {successor} | {enumMember} | literal
+// Handler operands:  {eventProperty, property?} | {currentValue} | {successor} | {enumMember} | literal
 // Derived operands:  {projection, tags?, arguments?} | {enumMember} | literal
 // Tag operands:      a command operand | {tagType, tagValue} | {each: operand}
 //
@@ -1236,7 +1236,8 @@ function operandText(operand) {
         ? `${operand.alias || '?'}.${operand.property}`
         : (operand.alias || '?');
     case 'enum-member': return operand.enumMember || '?';
-    case 'event-property': return `event.data.${operand.eventProperty || '?'}`;
+    case 'event-property':
+      return `event.data.${operand.eventProperty || '?'}${operand.property ? `.${operand.property}` : ''}`;
     case 'current-value': return 'current';
     case 'successor': return `successor(${operandText(operand.successor)})`;
     // The values in the order they are held, which is the order the
@@ -3408,11 +3409,27 @@ function validateHandlers(model, label, target, handlers) {
     }
     const leaf = checkOperand(handler.value, where);
     if (operandSource(leaf) === 'event-property') {
-      const known = (event.properties || []).some((p) => p.name === leaf.eventProperty);
-      if (!known) {
+      const carried = (event.properties || []).find((p) => p.name === leaf.eventProperty);
+      if (!carried) {
         throw new DomainError(
           `Handler on ${label} reads "${leaf.eventProperty}", which "${handler.event}" does not carry.`
         );
+      }
+      // The one hop a command's parameter has: a field of the record.
+      if (leaf.property !== undefined) {
+        const fields = compositeFieldsOf(model, carried.propertyType);
+        if (!fields) {
+          throw new DomainError(
+            `Handler on ${label} reads "${operandText(leaf)}", but "${carried.name}" is typed ` +
+            `"${carried.propertyType}", which has no fields.`
+          );
+        }
+        if (!fields.some((f) => f.name === leaf.property)) {
+          throw new DomainError(
+            `Handler on ${label} reads "${operandText(leaf)}", but "${carried.propertyType}" ` +
+            `has no field "${leaf.property}".`
+          );
+        }
       }
     }
     if (members && operandSource(leaf) === 'enum-member'
@@ -5387,8 +5404,9 @@ const MEMBER_REWRITES = {
     }),
   ],
 
-  // A composite's field is reached only through a parameter typed with
-  // that composite – `{parameterName: items, property: productId}`.
+  // A composite's field is reached through a parameter or an event's
+  // property typed with that composite – `{parameterName: items,
+  // property: productId}`, `{eventProperty: items, property: …}`.
   'custom-type-definition:field': (model, typeName, previous, next) => [
     // An event lists a record's tag field by path, `items.productId`.
     ...Object.entries(model['event-definitions']).flatMap(([name, event]) => {
@@ -5397,6 +5415,20 @@ const MEMBER_REWRITES = {
       const retagged = renameTagPaths(event.tags, (property, field) =>
         (typed.has(property) && field === previous ? [property, next] : null));
       return retagged ? [{ kind: 'event-definition', name, body: { ...deepClone(event), tags: retagged } }] : [];
+    }),
+    ...Object.entries(model['projection-definitions']).flatMap(([name, projection]) => {
+      const body = deepClone(projection);
+      let touched = false;
+      for (const handler of body.handlers || []) {
+        const event = handler && model['event-definitions'][handler.event];
+        if (!event) continue;
+        rewriteHandlerOperand(handler.value, (operand) => {
+          if (operand.eventProperty === undefined || operand.property !== previous) return;
+          const carried = (event.properties || []).find((p) => p.name === operand.eventProperty);
+          if (carried && carried.propertyType === typeName) { operand.property = next; touched = true; }
+        });
+      }
+      return touched ? [{ kind: 'projection-definition', name, body }] : [];
     }),
     ...rewriteCommands(model, (command) => {
       const parameters = new Set((command.properties || [])
@@ -6181,9 +6213,14 @@ function deepClone(v) { return JSON.parse(JSON.stringify(v)); }
 // the name rules test Unicode letters where they tested ASCII, casing
 // unchanged. A 10.0 reader skips such a definition, says so, and
 // misreads nothing else, so a minor.
-const MODEL_VERSION = '10.1';
-const MODEL_SCHEMA_URL = 'https://dcb.events/schemas/model/v10.json';
-const READABLE_MAJORS = [8, 9, 10];
+// 11.0 lets a handler read one field of a record its event carries
+// (`{eventProperty, property}`, `event.data.contract.kind`), the hop a
+// command's parameter always had. A 10.x reader would overlook the field
+// and fold the whole record, so a major; nothing a 10.x document says
+// changed, so it reads here whole, and no stored shape moved.
+const MODEL_VERSION = '11.0';
+const MODEL_SCHEMA_URL = 'https://dcb.events/schemas/model/v11.json';
+const READABLE_MAJORS = [8, 9, 10, 11];
 
 const SCHEMA_FIELD = {
   'custom-type-definition': 'customTypeDefinitions',

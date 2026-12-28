@@ -1490,8 +1490,8 @@ check('an import missing the definition arrays is refused, not silently accepted
   // from: these two strings are the published contract, and a test that
   // derived them from the source could not notice one of them changing.
   check('an export carries both markers', () => {
-    eq(good.$schema, 'https://dcb.events/schemas/model/v10.json', '$schema');
-    eq(/^10\.\d+$/.test(good.dcbModelVersion), true, 'dcbModelVersion is a 10.x');
+    eq(good.$schema, 'https://dcb.events/schemas/model/v11.json', '$schema');
+    eq(/^11\.\d+$/.test(good.dcbModelVersion), true, 'dcbModelVersion is an 11.x');
   });
 
   check('the definition arrays sit at the top level, under no wrapper', () => {
@@ -1514,7 +1514,7 @@ check('an import missing the definition arrays is refused, not silently accepted
   });
 
   check('an import from an unknown major is refused', () => {
-    refuses({ ...good, dcbModelVersion: '11.0' }, 'a newer major');
+    refuses({ ...good, dcbModelVersion: '12.0' }, 'a newer major');
     // 7.x tagged events by property type; read here, it would carry none.
     refuses({ ...good, dcbModelVersion: '7.0' }, 'the last major with implied tags');
     // 6.x has no rejection messages, and none can be invented for it.
@@ -1527,9 +1527,10 @@ check('an import missing the definition arrays is refused, not silently accepted
 
   // 9.0 added computing derived projections and changed nothing an 8.x
   // document says; 10.0 moved a script's arguments, which an import
-  // lifts. So 8.x and 9.x read whole – and with nothing to warn about.
-  check('an 8.x and a 9.x import still read', () => {
-    for (const major of [8, 9]) {
+  // lifts; 11.0 added a field to a handler's operand. So 8.x to 10.x
+  // read whole – and with nothing to warn about.
+  check('an 8.x, a 9.x and a 10.x import still read', () => {
+    for (const major of [8, 9, 10]) {
       const older = { ...good, $schema: `https://dcb.events/schemas/model/v${major}.json`, dcbModelVersion: `${major}.0` };
       eq(typeof importModelFromEnvelope(older).modelId, 'string', `${major}.x imported`);
       eq(envelopeVersionWarning(older), '', `${major}.x: nothing dropped`);
@@ -1542,7 +1543,7 @@ check('an import missing the definition arrays is refused, not silently accepted
   });
 
   check('a newer minor imports, and says what it is dropping', () => {
-    const newer = { ...good, dcbModelVersion: '10.99' };
+    const newer = { ...good, dcbModelVersion: '11.99' };
     eq(typeof importModelFromEnvelope(newer).modelId, 'string', 'imported');
     eq(envelopeVersionWarning(newer).length > 0, true, 'warned');
     eq(envelopeVersionWarning(good), '', 'nothing to warn about at the current version');

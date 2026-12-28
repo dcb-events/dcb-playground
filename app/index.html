@@ -3167,7 +3167,7 @@ const HELP_FAQ = [
     'Not yet. The playground is for exploring a design quickly – trying out events, commands and '
       + 'their boundaries before writing any code. A code export may come later; until then, the '
       + 'exported JSON follows a ',
-    { text: 'public schema ↗', href: 'https://dcb.events/schemas/model/v10.json' },
+    { text: 'public schema ↗', href: 'https://dcb.events/schemas/model/v11.json' },
     ', should you want to build on it.'] },
   { question: 'Can an AI agent work on my model?', answer: [
     'Yes, in browsers that support WebMCP (currently behind a flag or extension): an in-browser '
@@ -8632,7 +8632,7 @@ function changeAdder(model, eventName, emission) {
   if (!operations.includes(draft.operation)) draft.operation = operations[0];
   const offerSuccessor = !!targetType && draft.operation === 'set'
     && !targetProjection.isList && offersSuccessor(model, targetType);
-  const offeredFields = (event ? event.properties : []).filter(offerProperty);
+  const offeredFields = eventFields(model, event).filter(offerProperty);
   const values = [
     ...offeredFields.map(eventFieldChoice),
     ...(offerSuccessor ? offeredFields.filter((p) => !p.isList).map(successorChoice) : []),
@@ -10882,12 +10882,24 @@ function fieldFitsValueType(model, fieldType, valueType) {
 // under its `event` heading, `event.data.capacity` once picked – the
 // same path `operandWords` renders and a scripted handler writes.
 function eventFieldChoice(p) {
-  return [JSON.stringify({ eventProperty: p.name }), p.name, null,
+  return [JSON.stringify(p.operand), p.name, null,
     { group: 'event', before: 'event.data.' }];
 }
 
+// What a handler can read off an event: its properties, and the fields
+// of those that are records – one value per element of a list of them.
+function eventFields(model, event) {
+  return ((event && event.properties) || []).flatMap((p) => [
+    { operand: { eventProperty: p.name }, name: p.name, propertyType: p.propertyType, isList: !!p.isList },
+    ...(compositeFieldsOf(model, p.propertyType) || []).map((f) => ({
+      operand: { eventProperty: p.name, property: f.name },
+      name: `${p.name}.${f.name}`, propertyType: f.propertyType, isList: !!p.isList,
+    })),
+  ]);
+}
+
 function successorChoice(p) {
-  return [JSON.stringify({ successor: { eventProperty: p.name } }), p.name, null,
+  return [JSON.stringify({ successor: p.operand }), p.name, null,
     { group: 'successor', before: 'successor(event.data.', after: ')' }];
 }
 
@@ -10906,7 +10918,7 @@ function successorChoice(p) {
 // it, and offering it only invited the question what it was for. A
 // stored one still runs and still reads as `currentValue`.
 function handlerValueChoices(model, draft, event, operation) {
-  const properties = (event ? (event.properties || []) : [])
+  const properties = eventFields(model, event)
     .filter((p) => fieldFitsValueType(model, p.propertyType, draft.valueType));
   // Only to `set` a numbering. Offered for any type with a next value
   // it put "the one after …" beside every text field and every
@@ -11797,10 +11809,9 @@ function projectionFields(model, draft, { entityName, onNewType, onChecks } = {}
     // is not offered: the model holds it, and the row below would
     // otherwise reset it as it paints – and the autosave store that.
     const stored = draftOperand(handler, 'value');
-    if (event && operandSource(stored) === 'event-property'
-        && (event.properties || []).some((p) => p.name === stored.eventProperty)
-        && !values.some(([v]) => v === handler.value)) {
-      values.push(eventFieldChoice({ name: stored.eventProperty }));
+    if (event && operandSource(stored) === 'event-property' && !values.some(([v]) => v === handler.value)) {
+      const field = eventFields(model, event).find((p) => sameOperand(p.operand, stored));
+      if (field) values.push(eventFieldChoice(field));
     }
     const enumMembers = enumMembersFor(model, draft.valueType);
     // A value the row can no longer offer – a successor once the verb

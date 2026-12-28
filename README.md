@@ -63,7 +63,7 @@ node app/dsl.test.js
 - [`app/`](app/) — the application: plain classic scripts, one HTML page,
   one stylesheet. Each file's header comment documents its role.
 - [`dcb-model.schema.json`](dcb-model.schema.json) — JSON Schema of the
-  model interchange format (`https://dcb.events/schemas/model/v10.json`).
+  model interchange format (`https://dcb.events/schemas/model/v11.json`).
 - [`fixtures/`](fixtures/) — models with authored scenarios, read by the
   tests only.
 - [`skills/dcb-notation/`](skills/dcb-notation/) — a skill for authoring

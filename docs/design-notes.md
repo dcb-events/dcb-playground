@@ -358,6 +358,12 @@ and prune what no longer holds.
   digits) where it tested ASCII, casing unchanged – so a script without
   case (CJK) still cannot write a PascalCase name. A minor: a 10.0
   reader skips such a definition with a reason and misreads nothing.
+  11.0 lets a handler read one field of a record its event carries,
+  `event.data.contract.kind` (`{eventProperty, property}`). It mirrors
+  a parameter's `{parameterName, property}`: one hop, because records
+  do not nest, and over a list of records one value per element. A
+  major, since a 10.x reader would overlook the field and fold the
+  record; 10.x reads whole, and `EVENT_LOG_KEY` did not move.
   **6.1 is the contrast worth knowing**: entity `lifecycle` is additive
   in shape *and* a minor, because a 6.0 reader that ignores it loses a
   derived diagram and misreads nothing — where 4.0's equally additive
