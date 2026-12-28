@@ -4474,4 +4474,160 @@ command MoveBook(bookId: BookId, shelf: Shelf) {`);
   });
 }
 
+// ============================================================
+// Decisions that read other than they are: `each` in an `if`, tags of
+// one type, text that looks like a time.
+// ============================================================
+{
+  const open = (text) => {
+    const id = sandbox.createDcbModel('Decisions');
+    applyModelSource(id, text, { recordOutcomes: true });
+    return projectState()[id];
+  };
+  const decide = (model, log, command, args) => {
+    const run = sandbox.evaluateCommand(model, log, command, args);
+    return run.outcome === 'rejected' ? run.failedRule.rejection : run.events.map((event) => event.data);
+  };
+
+  const SHARES = (handler) => `model "Shares"
+tag type CustomerId = string
+event Shared { tag owner: CustomerId, tag invitee: CustomerId }
+event ShareEnded { tag owner: CustomerId, tag invitee: CustomerId }
+projection ShareActive (tag owner: CustomerId, tag invitee: CustomerId): boolean = false {
+  on Shared ${handler('true')}
+  on ShareEnded ${handler('false')}
+}
+derived projection SharesOf (tag owner: CustomerId): integer { count(ShareActive(owner, *)) }
+command Share(owner: CustomerId, invitee: CustomerId) { emit Shared { owner, invitee } }
+command EndShares(owner: CustomerId) {
+  for each other in ShareActive(owner, *) => emit ShareEnded { owner, invitee: other }
+}`;
+  const pinned = SHARES((value) => `{ if event.data.owner == owner and event.data.invitee == invitee => set ${value} }`);
+  const share = (owner, invitee) => ({ type: 'Shared', data: { owner, invitee } });
+
+  check('an open read over two tags of one type finds the other party, never the one it is bound to', () => {
+    const model = open(pinned);
+    eq(advisedOtherwise(model), [], 'advisory-clean');
+    eq(decide(model, [share('a', 'b')], 'EndShares', { owner: 'a' }), [{ owner: 'a', invitee: 'b' }], 'one share, one end');
+    eq(decide(model, [share('b', 'a')], 'EndShares', { owner: 'a' }), [], 'shared with a, not by a');
+    eq(decide(model, [share('a', 'a'), share('a', 'b')], 'EndShares', { owner: 'a' }).map((data) => data.invitee), ['a', 'b'], 'a share with oneself is one');
+  });
+
+  check('a projection tagged by one type twice is advised until every branch compares both', () => {
+    const told = (handler) => advisedOtherwise(open(SHARES(handler))).filter((a) => /Give every branch a condition on each of them \(if event\.data\.owner == owner and event\.data\.invitee == invitee/.test(a.message)).length;
+    eq(told((value) => `=> set ${value}`), 1, 'no condition');
+    eq(told((value) => `{ if event.data.owner == owner => set ${value} }`), 1, 'only one of them');
+    eq(told((value) => `{ if event.data.owner == owner or event.data.invitee == invitee => set ${value} }`), 1, 'either one');
+    eq(told((value) => `{ if event.data.owner == owner and event.data.invitee == invitee => set ${value} else => set false }`), 1, 'an else');
+    eq(told((value) => `{ if (event.data.owner == owner and event.data.invitee == invitee) or (event.data.owner == invitee and event.data.invitee == owner) => set ${value} }`), 0, 'both, either way round');
+  });
+
+  const BOOKS = `model "Books"
+tag type BookId = string
+enum BookStatus { Unknown, Available, Withdrawn }
+event BookAdded { tag bookId: BookId }
+event BookWithdrawn { tag bookId: BookId }
+event BooksLent { tag bookIds: BookId[] }
+projection StatusOf (tag bookId: BookId): BookStatus = Unknown {
+  on BookAdded => set Available
+  on BookWithdrawn => set Withdrawn
+}
+command Lend(bookIds: BookId[]) {
+  STEP
+  emit BooksLent { bookIds }
+}`;
+  check('an if that refuses over each, or an or of two, is advised; require and else are not', () => {
+    const told = (step) => advisedOtherwise(open(swap(BOOKS, 'STEP', step))).map((a) => (/holds only when/.test(a.message) ? 'every' : /joins two conditions/.test(a.message) ? 'or' : a.message));
+    eq(told('require StatusOf(each bookIds) == Available else reject "no"'), [], 'require');
+    eq(told('require StatusOf(each bookIds) != Withdrawn and StatusOf(each bookIds) != Unknown else reject "no"'), [], 'and distributes');
+    eq(told('require StatusOf(each bookIds) in [Available, Withdrawn] else reject "no"'), [], 'one of several');
+    eq(told('if StatusOf(each bookIds) == Available => emit BooksLent { bookIds } else => reject "no"'), [], 'if and else');
+    eq(told('if not StatusOf(each bookIds) == Available => reject "no"'), ['every'], 'if not');
+    eq(told('if StatusOf(each bookIds) == Withdrawn => reject "no"'), ['every'], 'if one is');
+    eq(told('alias status = StatusOf(each bookIds)\n  if status == Withdrawn => reject "no"'), ['every'], 'through an alias');
+    eq(told('require StatusOf(each bookIds) == Available or StatusOf(each bookIds) == Withdrawn else reject "no"'), ['or'], 'or');
+    eq(told('require bookIds is empty or StatusOf(each bookIds) == Available else reject "no"'), [], 'an or over one');
+  });
+
+  check('text that looks like a time is compared as text, a time as a time', () => {
+    const model = open(`model "Codes"
+tag type SlotId = string
+event Chosen { tag slotId: SlotId, code: string, wait: duration, at: datetime }
+projection CodeOf (tag slotId: SlotId): string = null { on Chosen => set event.data.code }
+projection WaitOf (tag slotId: SlotId): duration = null { on Chosen => set event.data.wait }
+projection SlotAt (tag slotId: SlotId): datetime = null { on Chosen => set event.data.at }
+projection IsMinute (tag slotId: SlotId): boolean = false { on Chosen { if event.data.code == "PT60S" => set true } }
+projection WaitsMinute (tag slotId: SlotId): boolean = false { on Chosen { if event.data.wait == 60s => set true } }
+derived projection HasCode (tag slotId: SlotId, code: string): boolean { CodeOf(slotId) == code }
+derived projection HasTime (tag slotId: SlotId, at: datetime): boolean { SlotAt(slotId) == at }
+command Choose(slotId: SlotId, code: string, wait: duration, at: datetime) {
+  require CodeOf(slotId) != code else reject "code"
+  require WaitOf(slotId) != wait else reject "wait"
+  require SlotAt(slotId) != at else reject "at"
+  emit Chosen { slotId, code, wait, at }
+}`);
+    const log = [{ type: 'Chosen', data: { slotId: 's1', code: 'PT60S', wait: 'PT60S', at: '2026-01-01T10:00:00Z' } }];
+    const choose = (args) => decide(model, log, 'Choose', { slotId: 's1', code: 'x', wait: 'PT5M', at: '2026-01-02T10:00:00Z', ...args });
+    eq(Array.isArray(choose({ code: 'PT1M' })), true, 'another code');
+    eq(choose({ code: 'PT60S' }), 'code', 'the same one');
+    eq(choose({ wait: 'PT1M' }), 'wait', 'the same length');
+    eq(choose({ at: '2026-01-01T12:00:00+02:00' }), 'at', 'the same instant');
+    const minute = [{ type: 'Chosen', data: { ...log[0].data, code: 'PT1M', wait: 'PT1M' } }];
+    const read = (name, args) => sandbox.foldProjection(model, minute, name, { tags: { slotId: 's1' }, args });
+    eq([read('IsMinute'), read('WaitsMinute')], [false, true], 'in a handler');
+    eq([read('HasCode', { code: 'PT60S' }), read('HasTime', { at: '2026-01-01T12:00:00+02:00' })], [false, true], 'in a derived projection');
+  });
+
+  // Every projection of `model`, folded in steps through JSON, against
+  // the fold from the start.
+  const inSteps = (model, log, params) => {
+    for (const [name, projection] of Object.entries(sandbox.projectionsOf(model))) {
+      const tags = Object.fromEntries(sandbox.projectionTagParams(projection).map((tag) => [tag.name, params[tag.name]]));
+      const fold = sandbox.resumableFold(model, name, params);
+      let state = fold.start;
+      for (let seen = 0; seen <= log.length; seen++) {
+        if (seen) {
+          const event = log[seen - 1];
+          state = JSON.parse(JSON.stringify(fold.step(state, { ...event, tags: sandbox.tagsOfEvent(model, event.type, event.data) })));
+        }
+        eq(fold.value(state), sandbox.foldProjection(model, log.slice(0, seen), name, { tags, args: params }), `${name} after ${seen}`);
+      }
+    }
+  };
+
+  check('a fold in steps covers groups, branched handlers, records and open reads', () => {
+    inSteps(open(pinned), [share('a', 'b'), share('c', 'a'), share('a', 'd'), { type: 'ShareEnded', data: { owner: 'a', invitee: 'b' } }, share('a', 'b')],
+      { owner: 'a', invitee: 'b' });
+    const seats = open(`model "Seats"
+tag type CourseId = string
+tag type HoldId = string
+record Hold { seats: integer, until?: datetime }
+event Defined { tag courseId: CourseId, capacity: integer }
+event Held { tag courseId: CourseId, tag holdId: HoldId, seats: integer, until?: datetime }
+event Released { tag courseId: CourseId, tag holdId: HoldId }
+projection HoldOf (tag courseId: CourseId, tag holdId: HoldId): Hold = null {
+  on Held => set { seats: event.data.seats, until: event.data.until }
+  on Released => set null
+}
+group Course (tag courseId: CourseId) {
+  projection capacity: integer = 0 { on Defined => set event.data.capacity }
+  derived projection held: integer { sum(HoldOf(courseId, *).seats) }
+  derived projection free: integer { capacity - held }
+}
+derived projection HoldIds (tag courseId: CourseId): HoldId[] { list(HoldOf(courseId, *)) }
+derived projection HeldAt (tag courseId: CourseId, now: datetime): integer { sum(HoldOf(courseId, *).seats where value.until is not empty and value.until > now) }`);
+    inSteps(seats, [
+      { type: 'Defined', data: { courseId: 'c1', capacity: 10 } },
+      { type: 'Held', data: { courseId: 'c1', holdId: '2', seats: 3, until: '2026-01-01T12:00:00+02:00' } },
+      { type: 'Held', data: { courseId: 'c1', holdId: '1', seats: 2 } },
+      { type: 'Held', data: { courseId: 'c2', holdId: '1', seats: 9 } },
+      { type: 'Released', data: { courseId: 'c1', holdId: '2' } },
+      { type: 'Held', data: { courseId: 'c1', holdId: '2', seats: 4, until: '2026-01-01T09:00:00Z' } },
+    ], { courseId: 'c1', holdId: '1', now: '2026-01-01T09:30:00Z' });
+    let message = '';
+    try { sandbox.resumableFold({ ...seats, 'event-definitions': {} }, 'Course.held', { courseId: 'c1' }); } catch (error) { message = error.message; }
+    eq(/leaves a tag open, so "Held" has to be defined/.test(message), true, message || 'an open read without event definitions is refused');
+  });
+}
+
 finish();
