@@ -172,7 +172,10 @@ was decided, why, and what was tried and reverted:
 - **Storage versioning**: `EVENT_LOG_KEY` in `model.js` (`dcb-playground:events:vN`)
   must be bumped whenever a stored definition changes shape. The log is the
   whole state; there are no migrations — a fresh key is the honest move. Keep
-  the changelog comment above the constant current.
+  the changelog comment above the constant current. The log before it
+  (`PREVIOUS_EVENT_LOG_KEY`) is read, never written but to remove a model:
+  the models dialog lists its models and updates one through the importer
+  (`previousModels`), so the next bump has to keep that working.
 - **Nothing a model holds is code** (11.0 removed scripted projections):
   no import gate, no safe mode, no sandbox. Keep it that way — a
   construct that ran authored code would need all three back. What 11.0

@@ -783,6 +783,21 @@ and prune what no longer holds.
   derived diagram and misreads nothing — where 4.0's equally additive
   flag made the old reader error on the case it declared expected.
 
+- **Models saved under 10.x stay available.** `EVENT_LOG_KEY` moves when
+  a stored shape does, and until 11.0 the old log was simply left
+  behind. 11.0 is the first bump with people's models behind it, so the
+  models dialog lists what the v23 log holds (`previousModels`,
+  model.js) and updates one at a click. There is still no migration of
+  the log: each model is read as the 10.x document it would have
+  exported and imported like any other.
+  What 11.0 cannot say is left out, scripted projections included
+  (`leaveOut`) — a document from elsewhere is refused whole for one, but
+  here its owner is asked first, with a list of what is lost, and can
+  refuse. Where nothing is lost, nobody is asked. The original is never
+  changed: it can be downloaded or removed, and an update that does not
+  fit into the storage stores nothing. The updated model keeps the
+  original's id, which is the only record that it was updated.
+
 ## Groups
 
 - **A group names projections that share one partition tag** (11.0).

@@ -4313,6 +4313,95 @@ function modelsWithScenarios() {
       + '11.0 has no guarded emissions.', 'named');
   });
 
+  // The log 10.x kept, holding `envelopes` as models: an entity is a
+  // kind of its own there, and nothing else about an event differs.
+  const PREVIOUS_LOG = 'dcb-playground:events:v23';
+  const previousLog = (...envelopes) => JSON.stringify(envelopes.flatMap((envelope, i) => {
+    const event = (type, data) => ({ type, data: { 'dcb-model-id': `old${i + 1}`, ...data } });
+    const added = (kind, list, key = 'name') => (list || []).map(({ [key]: name, ...body }) => event(`${kind}-added`, { name, body }));
+    return [
+      event('dcb-model-created', { name: envelope.name }),
+      ...added('custom-type-definition', envelope.customTypeDefinitions),
+      ...added('event-definition', envelope.eventDefinitions),
+      ...added('entity-definition', envelope.entityDefinitions),
+      ...added('projection-definition', envelope.projectionDefinitions),
+      ...added('command-definition', envelope.commandDefinitions),
+      ...added('scenario-definition', envelope.scenarioDefinitions, 'id'),
+    ];
+  }));
+  const stateOf = (id) => sandbox.projectState()[id];
+
+  check('a model saved by the previous version is listed, and updated under its id', () => {
+    const saved = previousLog(legacyEnvelope());
+    resetStore();
+    eq(sandbox.previousModels(), [], 'none without its log');
+    store.set(PREVIOUS_LOG, saved);
+    const [entry, ...others] = sandbox.previousModels();
+    eq([entry.id, entry.updated, others.length], ['old1', false, 0], 'listed, not updated');
+    eq([entry.envelope.dcbModelVersion, entry.envelope.entityDefinitions.length, 'groupDefinitions' in entry.envelope], ['10.1', 2, false],
+      'as the 10.x document it is');
+    eq(sandbox.previousModelUpdate('old1').lost, [], 'nothing is lost');
+    eq(Object.keys(sandbox.projectState()), [], 'and asking stores nothing');
+
+    sandbox.updatePreviousModel('old1');
+    eq(Object.keys(stateOf('old1')['group-definitions']), ['Student', 'Course'], 'its entities are groups');
+    eq(sandbox.modelAdvisories(stateOf('old1')), [], 'advisory-clean');
+    eq([store.get(PREVIOUS_LOG) === saved, sandbox.previousModels()[0].updated], [true, true], 'the original is untouched');
+    sandbox.renameDcbModel('old1', 'Edited');
+    sandbox.updatePreviousModel('old1');
+    eq(stateOf('old1').name, 'Edited', 'updating again takes nothing back');
+    sandbox.deleteDcbModel('old1');
+    eq(sandbox.previousModels()[0].updated, false, 'deleted, the original can be updated anew');
+  });
+
+  check('what 11.0 cannot say is left out of an update, and said beforehand', () => {
+    const envelope = legacyEnvelope();
+    envelope.projectionDefinitions.find((p) => p.name === 'CourseCapacity').script = { initialState: 0 };
+    envelope.commandDefinitions.find((c) => c.name === 'SubscribeStudentToCourse').boundary
+      .find((b) => b.entity === 'Course').isOptional = true;
+    envelope.scenarioDefinitions = ['SubscribeStudentToCourse', 'DefineCourse']
+      .map((command, i) => ({ id: `s${i}`, command, given: [], when: { arguments: {} }, then: { events: [] } }));
+    resetStore();
+    store.set(PREVIOUS_LOG, previousLog(envelope));
+    const { lost } = sandbox.previousModelUpdate('old1');
+    eq(lost.length, 2, 'both');
+    eq(/optional read.*Its scenario goes with it\.$/.test(lost[0]), true, lost[0]);
+    eq(/^Projection "Course\.capacity" is scripted – .* It is left out/.test(lost[1]), true, lost[1]);
+    sandbox.updatePreviousModel('old1');
+    const model = stateOf('old1');
+    eq(model['group-definitions'].Course.projections.map((p) => p.name), ['status', 'subscriptionCount', 'subscribedStudentIds'],
+      'the group without the scripted one');
+    eq([Object.keys(model['scenario-definitions']), !!model['command-definitions'].SubscribeStudentToCourse], [['s1'], false],
+      'the command and its scenario gone, the others there');
+    let refused = '';
+    try { importModelFromEnvelope(sandbox.previousModels()[0].envelope); } catch (error) { refused = error.message; }
+    eq(/cannot be imported/.test(refused), true, 'a document from elsewhere is still refused whole');
+  });
+
+  check('an original is removed on its own, and an unreadable log is left alone', () => {
+    const envelope = legacyEnvelope();
+    resetStore();
+    store.set(PREVIOUS_LOG, previousLog(envelope, { ...envelope, name: 'Another' }));
+    eq(sandbox.previousModels().map((m) => m.name)[0], 'Another', 'by name');
+    sandbox.removePreviousModel('old1');
+    eq(sandbox.previousModels().map((m) => m.id), ['old2'], 'the other stays');
+    sandbox.removePreviousModel('old2');
+    eq(store.has(PREVIOUS_LOG), false, 'and the log goes with the last');
+    store.set(PREVIOUS_LOG, '{broken');
+    eq([sandbox.previousModels(), store.get(PREVIOUS_LOG)], [[], '{broken'], 'unreadable');
+  });
+
+  check('an update that does not fit stores nothing', () => {
+    const saved = previousLog(legacyEnvelope());
+    resetStore();
+    store.set(PREVIOUS_LOG, saved);
+    const setItem = sandbox.localStorage.setItem;
+    sandbox.localStorage.setItem = () => { throw Object.assign(new Error('full'), { name: 'QuotaExceededError' }); };
+    let refused = '';
+    try { sandbox.updatePreviousModel('old1'); } catch (error) { refused = error.message; } finally { sandbox.localStorage.setItem = setItem; }
+    eq([/storage for this site is full/.test(refused), Object.keys(sandbox.projectState())], [true, []], refused);
+  });
+
   check('an optional read keeps its command out of the import, and says so – a 10.x entity\'s too', () => {
     const envelope = grouped();
     const subscribe = envelope.commandDefinitions.find((c) => c.name === 'SubscribeStudentToCourse');

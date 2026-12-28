@@ -126,8 +126,13 @@
 // read as none.
 // v24 replaced entities by groups (11.0): `entity-definition` and its
 // bindings, lifecycles and `excluding` are gone, and a `group-definition`
-// owns the projections it names. A v23 log's entities have nowhere to go.
+// owns the projections it names. A v23 log's entities have nowhere to go
+// in place, so it is not replayed – but it is the first log people had
+// models in worth keeping, and its models are 10.x documents, which this
+// build reads. So they are still listed, and updated one by one on
+// request (_Models saved by the previous version_, below).
 const EVENT_LOG_KEY = 'dcb-playground:events:v24';
+const PREVIOUS_EVENT_LOG_KEY = 'dcb-playground:events:v23';
 
 const DEF_KINDS = [
   'group-definition',
@@ -9203,7 +9208,7 @@ function groupsFromEntities({ customTypes = {}, entities = {}, projections = {},
     if (!command || !Array.isArray(command.boundary)) continue;
     const excluded = command.boundary.find((b) => b && b.entity !== undefined && b.excluding !== undefined);
     if (excluded) {
-      notes.push({ kind: 'command-definition', name: commandName, note: `"${excluded.alias}" excluded `
+      notes.push({ kind: 'command-definition', name: commandName, leftOut: true, note: `"${excluded.alias}" excluded `
         + `${operandText(excluded.excluding)}, which nothing can say any more – the command was not imported, `
         + 'since reading every instance would change what its rules decide.' });
       delete out.commands[commandName];
@@ -9272,8 +9277,10 @@ function groupsFromEntities({ customTypes = {}, entities = {}, projections = {},
 // said – the rest of it is readable, but publishing every time or
 // requiring the read would change what it decides, silently. `commands` loses the
 // ones left out; the notes are returned, beside `groupsFromEntities`'.
-function refuseRemovedConstructs({ groups, projections, commands }) {
-  for (const [kind, coll] of [['group-definition', groups], ['projection-definition', projections]]) {
+// With `leaveOut` a projection refuses nothing here: the caller leaves
+// it out itself (`leaveOutRemovedProjections`).
+function refuseRemovedConstructs({ groups, projections, commands, leaveOut = false }) {
+  if (!leaveOut) for (const [kind, coll] of [['group-definition', groups], ['projection-definition', projections]]) {
     for (const [name, body] of Object.entries(coll)) {
       const found = removedConstructIn(kind, body);
       if (found) throw new DomainError(`${removedConstructMessage(kind, name, found)}, so this model cannot be imported.`);
@@ -9283,8 +9290,30 @@ function refuseRemovedConstructs({ groups, projections, commands }) {
   for (const [name, body] of Object.entries(commands)) {
     const found = removedConstructIn('command-definition', body);
     if (!found || !REMOVED_COMMAND_NOTES[found.construct]) continue;
-    notes.push({ kind: 'command-definition', name, note: REMOVED_COMMAND_NOTES[found.construct](name, found) });
+    notes.push({ kind: 'command-definition', name, leftOut: true, note: REMOVED_COMMAND_NOTES[found.construct](name, found) });
     delete commands[name];
+  }
+  return notes;
+}
+
+// The projections saying what 11.0 removed, taken out of the converted
+// collections, a note for each. After the conversion rather than before,
+// so an entity binding one still becomes a group, and what reads it
+// names a projection that group does not have – which the Problems panel
+// says, and evaluating it errors on. Nothing decides differently unsaid.
+function leaveOutRemovedProjections({ groups, projections }) {
+  const notes = [];
+  const leave = (name, body) => {
+    const found = removedConstructIn('projection-definition', body);
+    if (!found) return false;
+    notes.push({ kind: 'projection-definition', name, leftOut: true,
+      note: `${removedConstructMessage('projection-definition', name, found)}. It is left out, and what reads it has to be changed by hand.` });
+    return true;
+  };
+  for (const [name, body] of Object.entries(projections)) if (leave(name, body)) delete projections[name];
+  for (const [groupName, group] of Object.entries(groups)) {
+    if (!group || !Array.isArray(group.projections)) continue;
+    group.projections = group.projections.filter((inner) => !(inner && leave(qualifiedProjectionName(groupName, inner.name), inner)));
   }
   return notes;
 }
@@ -9318,7 +9347,12 @@ const REMOVED_COMMAND_NOTES = {
 // caller to report, beside what a document from before 11.0 had
 // `converted` (`groupsFromEntities`). Semantic defects in what did load
 // are the advisories' to surface, the same as for any other edit.
-function importModelFromEnvelope(envelope) {
+//
+// `leaveOut` is for a model its owner updates (`previousModelUpdate`),
+// having been shown what is lost: a projection 11.0 cannot say is left
+// out too, where a document from elsewhere is refused whole, and the
+// scenarios of whatever was left out go with it.
+function importModelFromEnvelope(envelope, { leaveOut = false } = {}) {
   const version = assertEnvelopeVersion(envelope);
   const legacy = version.major < 11;
   // There is no wrapper object to look for any more – the definition
@@ -9346,7 +9380,7 @@ function importModelFromEnvelope(envelope) {
   let propertyScenarios = schemaArrayToDefinitions(
     'projection-scenario-definition', envelope.projectionScenarioDefinitions
   );
-  let converted = refuseRemovedConstructs({ groups, projections, commands });
+  let converted = refuseRemovedConstructs({ groups, projections, commands, leaveOut });
   // Before this revision of 11.0 a command held `conditions` and
   // `publishes`; it evaluated them as the rules, then the emissions, and
   // that is the order its steps take (`stepsFrom`) – nothing changes.
@@ -9362,6 +9396,17 @@ function importModelFromEnvelope(envelope) {
     ({ customTypes, groups, projections, commands } = lifted);
     propertyScenarios = lifted.projectionScenarios;
     converted = [...converted, ...lifted.notes];
+  }
+  if (leaveOut) {
+    converted = [...converted, ...leaveOutRemovedProjections({ groups, projections })];
+    for (const [coll, subject, kind] of [[scenarios, 'command', 'command-definition'],
+      [propertyScenarios, 'projection', 'projection-definition']]) {
+      for (const left of converted.filter((note) => note.leftOut && note.kind === kind)) {
+        const ids = Object.keys(coll).filter((id) => coll[id] && coll[id][subject] === left.name);
+        for (const id of ids) delete coll[id];
+        if (ids.length) left.note += ` Its ${ids.length === 1 ? 'scenario goes' : `${ids.length} scenarios go`} with it.`;
+      }
+    }
   }
 
   const modelId = createDcbModel(envelope.name);
@@ -9420,6 +9465,78 @@ function modelFromEnvelope(envelope) {
     const { modelId, skipped, converted } = importModelFromEnvelope(envelope);
     return { model: projectEvents(log)[modelId], skipped, converted };
   });
+}
+
+// ---------- models saved by the previous version ----------
+//
+// The log 10.x kept, read and never replayed as this build's own: each
+// of its models is the 10.x document it would have exported, and an
+// update imports that document into this log. The old log stays as it
+// was – an update leaves things out that 11.0 cannot say – until
+// someone removes a model from it.
+//
+// An updated model keeps its id, which is all that says it was updated:
+// `updated` is "a model of that id exists here". So deleting the updated
+// one offers the original for updating again.
+
+// The previous log's events, or none – an unreadable one is left alone.
+function previousEvents() {
+  try {
+    const events = JSON.parse(localStorage.getItem(PREVIOUS_EVENT_LOG_KEY));
+    return Array.isArray(events) ? events.filter((event) => event && typeof event.type === 'string' && event.data) : [];
+  } catch {
+    return [];
+  }
+}
+
+// Every model in it, by name: `{id, name, updated, envelope}`. An entity
+// was a kind of its own there and folds like any other, so it is folded
+// in the place groups have now and written out under its old field.
+let previousCache = null;
+function previousModels() {
+  const raw = localStorage.getItem(PREVIOUS_EVENT_LOG_KEY);
+  if (raw === null) return [];
+  if (!previousCache || previousCache.raw !== raw) {
+    const models = projectEvents(previousEvents()
+      .map((event) => ({ ...event, type: event.type.replace(/^entity-definition-/, 'group-definition-') })));
+    previousCache = { raw, list: Object.values(models).map((model) => {
+      const { groupDefinitions, ...rest } = buildShareEnvelope(model, []);
+      return { id: model.id, name: model.name, envelope: {
+        ...rest, $schema: 'https://dcb.events/schemas/model/v10.json', dcbModelVersion: '10.1', [LEGACY_ENTITY_FIELD]: groupDefinitions,
+      } };
+    }).sort((a, b) => a.name.localeCompare(b.name)) };
+  }
+  const current = projectState();
+  return previousCache.list.map((entry) => ({ ...entry, updated: !!current[entry.id] }));
+}
+
+// What updating one would make, stored nowhere yet: the model, the
+// events that build it, and what the import says – `lost` the part of it
+// that did not come across.
+function previousModelUpdate(id) {
+  const previous = previousModels().find((entry) => entry.id === id);
+  if (!previous) throw new DomainError('That model is no longer stored.');
+  return inScratchLog((log) => {
+    const { modelId, skipped, converted } = importModelFromEnvelope(previous.envelope, { leaveOut: true });
+    for (const event of log) if (event.data['dcb-model-id'] === modelId) event.data['dcb-model-id'] = id;
+    const lost = [...converted.filter((note) => note.leftOut).map((note) => note.note),
+      ...skipped.map((s) => `${humanize(s.kind)} "${s.name}" is left out: ${s.reason}`)];
+    return { model: projectEvents(log)[id], events: [...log], converted, lost };
+  });
+}
+
+// Updates one, in a single append – all of it or, on a full storage,
+// nothing. One updated already, in another tab say, is left as it is.
+function updatePreviousModel(id) {
+  if (projectState()[id]) return;
+  appendEvents(previousModelUpdate(id).events);
+}
+
+// Removes one from the previous log for good; the log goes with its last.
+function removePreviousModel(id) {
+  const rest = previousEvents().filter((event) => event.data['dcb-model-id'] !== id);
+  if (rest.some((event) => event.type === 'dcb-model-created')) localStorage.setItem(PREVIOUS_EVENT_LOG_KEY, JSON.stringify(rest));
+  else localStorage.removeItem(PREVIOUS_EVENT_LOG_KEY);
 }
 
 // A stored model without its last `count` events – as it was before
