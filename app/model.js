@@ -826,8 +826,10 @@ function groupProjectionEntry(model, name) {
 
 // A derived operand as a reader outside the group spells it: a sibling
 // named locally becomes its qualified read, tagged by this group's tag
-// passed on. Anything else is left as written.
+// passed on – counted (`count(ids)`) or not. Anything else is left as
+// written.
 function siblingReadOutside(operand, groupName, tag) {
+  if (operandSource(operand) === 'count') return { ...operand, count: siblingReadOutside(operand.count, groupName, tag) };
   if (operandSource(operand) !== 'projection-read' || !isLocalProjectionName(operand.projection)) return operand;
   const read = { ...operand, projection: qualifiedProjectionName(groupName, operand.projection) };
   read.tags = tag ? { [tag.name]: { parameterName: tag.name } } : {};
@@ -7297,21 +7299,25 @@ function addGroupProjection(modelId, groupName, localName, body) {
 
 // A derived projection's reads of its own group's projections, written
 // the way the group writes them: `Course.capacity` tagged by nothing but
-// the group's tag passed on becomes the sibling `capacity`. Any other
-// read – another instance's, by a literal – stays qualified.
+// the group's tag passed on becomes the sibling `capacity`, inside a
+// `count(…)` too. Any other read – another instance's, by a literal –
+// stays qualified.
 function siblingReadsInside(derived, groupName, tag) {
   if (!derived || typeof derived !== 'object' || !tag) return derived;
-  for (const side of ['leftHandSide', 'rightHandSide']) {
-    const operand = derived[side];
-    if (operandSource(operand) !== 'projection-read') continue;
+  const inside = (operand) => {
+    if (operandSource(operand) === 'count') return { ...operand, count: inside(operand.count) };
+    if (operandSource(operand) !== 'projection-read') return operand;
     const split = splitQualifiedName(operand.projection);
-    if (!split || split.group !== groupName) continue;
+    if (!split || split.group !== groupName) return operand;
     const held = readTagEntries(operand);
     if (held.length !== 1 || held[0][0] !== tag.name || operandSource(held[0][1]) !== 'parameter'
-      || held[0][1].parameterName !== tag.name || held[0][1].property !== undefined) continue;
+      || held[0][1].parameterName !== tag.name || held[0][1].property !== undefined) return operand;
     const sibling = { projection: split.local };
     if (operand.arguments && Object.keys(operand.arguments).length) sibling.arguments = operand.arguments;
-    derived[side] = sibling;
+    return sibling;
+  };
+  for (const side of ['leftHandSide', 'rightHandSide']) {
+    if (derived[side] !== undefined) derived[side] = inside(derived[side]);
   }
   return derived;
 }

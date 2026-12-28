@@ -2647,8 +2647,12 @@ function parseModelSourceText(text, options) {
   // A side of a derived projection's expression: a lowercase name is a
   // sibling when its group has a projection of that name, and one of
   // this projection's own parameters – the group's tag among them –
-  // otherwise.
+  // otherwise. A `count(…)` is settled by what it counts.
   const settleDerived = (value, group) => {
+    if (value && typeof value === 'object' && value.count !== undefined) {
+      value.count = settleDerived(value.count, group);
+      return value;
+    }
     if (!value || typeof value !== 'object' || value['%local'] === undefined) return settle(value);
     const name = value['%local'];
     const marked = marksOf(value) || {};

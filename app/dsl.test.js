@@ -1203,6 +1203,68 @@ check('a group owns its projections, and they read as the stored shape', () => {
     { tag: { name: 'xId', tagType: 'XId' }, projections: [] }, 'an empty group');
 });
 
+// Text and model folded alike: a sibling is one whether it is read or
+// counted, and a counted one that is not found reads nothing.
+check('a group\'s projection counts a sibling list, as a value and in a comparison', () => {
+  const text = [
+    'model "Counts"',
+    '',
+    'tag type CourseId = string',
+    '',
+    'event Joined { tag courseId: CourseId, name: string }',
+    '',
+    'group Course (tag courseId: CourseId) {',
+    '  projection names: string[] = [] {',
+    '    on Joined => append event.data.name',
+    '  }',
+    '',
+    '  derived projection left: integer {',
+    '    10 - count(names)',
+    '  }',
+    '',
+    '  derived projection size: integer {',
+    '    count(names)',
+    '  }',
+    '',
+    '  derived projection hasRoomFor (seats: integer): boolean {',
+    '    count(names) < seats',
+    '  }',
+    '}',
+    '',
+  ].join('\n');
+  const { id, model } = buildText(text);
+  eq(advisedOtherwise(model()), [], 'advisory-clean');
+  const inner = (name) => model()['group-definitions'].Course.projections.find((p) => p.name === name);
+  eq(inner('left').derived, { leftHandSide: 10, operator: 'subtract', rightHandSide: { count: { projection: 'names' } } }, 'a sibling, named bare');
+  const printed = modelToSource(model());
+  for (const line of ['10 - count(names)', '    count(names)\n', 'count(names) < seats']) eq(printed.includes(line), true, line);
+
+  const log = [{ type: 'Joined', data: { courseId: 'c1', name: 'a' } }, { type: 'Joined', data: { courseId: 'c1', name: 'b' } },
+    { type: 'Joined', data: { courseId: 'c2', name: 'c' } }];
+  const read = (name, args = {}) => sandbox.foldProjection(model(), log, name, { tags: { courseId: 'c1' }, args });
+  const values = () => [read('Course.left'), read('Course.size'), read('Course.hasRoomFor', { seats: 2 }), read('Course.hasRoomFor', { seats: 3 })];
+  eq(values(), [8, 2, false, true], 'and it counts what the sibling holds');
+
+  const renamed = renameAt(printed, 'projection names', 'projection '.length, 'people').text;
+  eq([renamed.includes('10 - count(people)'), renamed.includes('count(people) < seats'), /\bnames\b/.test(renamed)], [true, true, false],
+    'a rename follows it');
+
+  // Out of the group it reads the sibling from outside, and back in it
+  // is the sibling again.
+  sandbox.moveProjectionOutOfGroup(id, 'Course.left');
+  eq(model()['projection-definitions'].CourseLeft.derived.rightHandSide,
+    { count: { projection: 'Course.names', tags: { courseId: { parameterName: 'courseId' } } } }, 'moved out');
+  eq(read('CourseLeft'), 8, 'counting the same');
+  sandbox.moveProjectionIntoGroup(id, 'CourseLeft', 'Course');
+  eq(inner('left').derived.rightHandSide, { count: { projection: 'names' } }, 'moved back in');
+  // The counted sibling itself leaves and returns.
+  sandbox.moveProjectionOutOfGroup(id, 'Course.names');
+  eq([inner('left').derived.rightHandSide.count.projection, values()], ['CourseNames', [8, 2, false, true]], 'the list moved out');
+  sandbox.moveProjectionIntoGroup(id, 'CourseNames', 'Course');
+  eq([inner('left').derived.rightHandSide, values()], [{ count: { projection: 'names' } }, [8, 2, false, true]], 'and back');
+  eq(advisedOtherwise(model()), [], 'still clean');
+});
+
 check('a group, read wrongly or in an old spelling, says what to write', () => {
   const head = 'tag type CourseId = string\nevent E { tag courseId: CourseId }\n';
   const group = 'group Course (tag courseId: CourseId) {\n  projection seats (slot: string): integer = 0 {}\n}\n';
