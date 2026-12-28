@@ -1669,9 +1669,10 @@ function derivedHolds(derived) {
 // the format, `{type: 'string', format: 'date-time'}` – what `type
 // Deadline = datetime` stores.
 //
-// Nothing in the evaluator carries types, so it knows a time value by
-// its value: two that both read as datetimes are ordered as instants,
-// two that both read as durations by length.
+// The evaluator compares two values as times when both read as one –
+// datetimes as instants, durations by length – unless the declared type
+// of either says it is no time (`evMayBeTimes`, evaluate.js): text that
+// looks like a time stays text.
 // ============================================================
 
 const DATETIME_RE = /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?([Zz]|([+-])(\d{2}):(\d{2}))$/;
@@ -3421,6 +3422,53 @@ function conditionFanRoots(model, body, condition) {
   );
 }
 
+// Whether a predicate is checked once per element – it reads an `each`,
+// in place or through an alias – and so holds when it holds for all.
+function conditionIsQuantified(model, body, condition) {
+  return conditionOperands(condition).some((operand) => {
+    if (operandSource(operand) === 'projection-read') return !!readFanTag(operand);
+    return operandSource(operand) === 'alias-property'
+      && isFannedOut(model, body, (body.boundary || []).find((b) => b && b.alias === operand.alias));
+  });
+}
+
+// Where a condition over `each` holds for all and so decides something
+// other than what it reads as – or null. A `require` refuses when one
+// element fails; the `if` that looks like its opposite does not:
+//
+// - `if not S(each ids) == Open => reject`, or an arm that rejects on
+//   `S(each ids) == Closed`, holds only when every element is so, and
+//   for no element at all – one closed among open ones gets through;
+// - `A(each ids) or B(each ids)` is all A, or all B, never each one A
+//   or B.
+function quantifiedConditionProblem(model, body) {
+  const isQuantified = (leaf) => conditionIsQuantified(model, body, leaf);
+  const eitherOr = (condition) => isCompoundCondition(condition) && (
+    (!Array.isArray(condition.all) && conditionMembers(condition).filter((part) => conditionLeaves(part).some(isQuantified)).length > 1)
+    || conditionMembers(condition).some(eitherOr));
+  let problem = null;
+  const check = (condition, arm) => {
+    if (problem || !condition) return;
+    if (eitherOr(condition)) {
+      problem = `"${conditionText(condition)}" joins two conditions over each element with "or": it holds when all elements meet the one `
+        + 'or all meet the other, not when each meets either. Name the values in one condition (… in [A, B]), or check each element in a "for each".';
+      return;
+    }
+    if (!arm) return;
+    const rejects = arm.steps.some((step) => stepKind(step) === 'reject');
+    const leaf = conditionLeaves(condition).find((one) => isQuantified(one) && (rejects || one.negate));
+    if (leaf) {
+      problem = `"if ${conditionText(condition)}" holds only when "${conditionText(leaf)}" holds for every element, not when it holds for one. `
+        + `To refuse over one element, state what all must meet: require … else reject "…", or if … => … else => reject "…".`;
+    }
+  };
+  forEachStep(commandSteps(body), (step) => {
+    if (stepKind(step) === 'rule') check(step.condition, null);
+    if (stepKind(step) === 'branch') for (const arm of stepArms(step)) check(arm.condition, arm);
+  });
+  return problem;
+}
+
 // Whether an operand is read at the iteration index rather than whole.
 //
 // It is zipped when some *alias* in the same condition fans from the
@@ -4110,13 +4158,14 @@ function commandPlan(summary) {
 }
 
 // A projection's query as its readers fill it in (_DCB queries, shown_):
-// `{ calls }`, one query per read its fold makes of the store, each
+// `{ calls }`, one query per call its fold makes of the store, each
 // value a placeholder for the projection's own parameter –
-// `CourseId:{courseId}`. A folded projection reads once; a derived one
-// reads each projection it folds, under that one's own tags
-// (`foldedReads`). A command reading it asks the same items with its
-// values in place of the placeholders (`readItems`, which this is). A
-// fold that handles no event reads nothing, so it has no call.
+// `CourseId:{courseId}`. That is one call at most: a derived projection
+// asks for every projection it folds at once, an item per tag set
+// (`foldedReads`, merged as `commandPlan` merges). A command reading it
+// asks the same items with its values in place of the placeholders
+// (`readItems`, which this is). A fold that handles no event reads
+// nothing, so it has no call.
 function projectionPlan(model, projectionName) {
   const projection = projectionsOf(model)[projectionName];
   if (!projection) return { calls: [] };
@@ -4128,10 +4177,10 @@ function projectionPlan(model, projectionName) {
     tags: ownParameters(projectionTagParams(projection)),
     arguments: ownParameters(projection.arguments),
   };
+  const items = readItems(model, {}, read, {}).filter((item) => item.types.length);
   return {
-    calls: readItems(model, {}, read, {})
-      .filter((item) => item.types.length)
-      .map(({ types, tags, fannedOut }) => [{ types, tags, fannedOut }]),
+    calls: commandPlan({ queries: [], items }).calls
+      .map((call) => call.map(({ types, tags, fannedOut }) => ({ types, tags, fannedOut }))),
   };
 }
 
@@ -5090,10 +5139,27 @@ function projectionTagProblem(model, projectionName) {
   for (const eventName of projectionHandledTypes(model, projectionName)) {
     const leaves = eventTagLeaves(model, model['event-definitions'][eventName]);
     const handler = (projection.handlers || []).find((h) => h && h.event === eventName);
-    for (const type of tagTypes) {
+    for (const type of uniq(tagTypes)) {
       const carriers = leaves.filter((leaf) => leaf.identifierType === type);
-      if (carriers.length > 1 && !handlerTellsCarriersApart(handler, carriers, tags.filter((tag) => tag.tagType === type))) {
-        const tag = (tags.find((t) => t.tagType === type) || {}).name || '…';
+      const own = tags.filter((tag) => tag.tagType === type);
+      // Two of its own tags are of this type (`Share (tag owner:
+      // CustomerId, tag invitee: CustomerId)`): one condition does not
+      // say which is which. A list has no field a condition could name.
+      if (own.length > 1 && !carriers.some((leaf) => leaf.isList)) {
+        const both = own.map((tag) => `"${tag.name}"`).join(' and ');
+        if (carriers.length < own.length) {
+          return `${label} is tagged by ${type} in ${both}, but "${eventName}" names only ${carriers.length === 1 ? 'one' : carriers.length} – `
+            + `it reaches an instance only where the tags hold one value. Tag the event by each, or the projection by one.`;
+        }
+        if (handlerPinsTags(handler, carriers, own)) continue;
+        const named = own.map((tag) => carriers.find((leaf) => leaf.path === tag.name));
+        const pairs = own.map((tag, i) => `event.data.${(named.every(Boolean) ? named[i] : carriers[i]).path} == ${tag.name}`);
+        return `${label} is tagged by ${type} in ${both}, and "${eventName}" is tagged by ${type} in `
+          + `${carriers.map((leaf) => `"${leaf.path}"`).join(' and ')}, so its handler cannot tell them apart. `
+          + `Give every branch a condition on each of them (if ${pairs.join(' and ')} => …), with no else.`;
+      }
+      if (carriers.length > 1 && !handlerTellsCarriersApart(handler, carriers, own)) {
+        const tag = (own[0] || {}).name || '…';
         return `${label} is tagged by ${type}, and "${eventName}" is tagged by ` +
           `${type} in ${carriers.map((leaf) => `"${leaf.path}"`).join(' and ')}, so its handler ` +
           'fires for both and cannot tell them apart. Give its handler a condition on one of them ' +
@@ -5122,6 +5188,34 @@ function handlerTellsCarriersApart(handler, carriers, tags) {
       && paths.has(left.property === undefined ? left.eventProperty : `${left.eventProperty}.${left.property}`)
       && operandSource(right) === 'parameter' && names.has(right.parameterName);
   }));
+}
+
+// Whether every branch of a handler says which field carries which of
+// several tags of one type: each way its condition can hold compares
+// every tag with a field of its own. An `else` says nothing of the kind.
+function handlerPinsTags(handler, carriers, tags) {
+  if (!isConditionalHandler(handler)) return false;
+  const paths = new Set(carriers.map((leaf) => leaf.path));
+  // The ways a condition holds, each the comparisons it then makes.
+  const ways = (condition) => {
+    if (!isCompoundCondition(condition)) return [[condition]];
+    const parts = conditionMembers(condition).map(ways);
+    if (!Array.isArray(condition.all)) return parts.flat();
+    return parts.reduce((held, part) => (held.length * part.length > 1000 ? [[]]
+      : held.flatMap((one) => part.map((other) => [...one, ...other]))), [[]]);
+  };
+  const pinned = (leaves) => {
+    const fieldsOf = tags.map((tag) => leaves.filter((leaf) => leaf && leaf.predicate === 'equals' && !leaf.negate
+      && operandSource(leaf.leftHandSide) === 'event-property'
+      && operandSource(leaf.rightHandSide) === 'parameter' && leaf.rightHandSide.parameterName === tag.name)
+      .map(({ leftHandSide: side }) => (side.property === undefined ? side.eventProperty : `${side.eventProperty}.${side.property}`))
+      .filter((path) => paths.has(path)));
+    const assign = (at, taken) => at === tags.length
+      || fieldsOf[at].some((path) => !taken.includes(path) && assign(at + 1, [...taken, path]));
+    return assign(0, []);
+  };
+  const arms = handlerArms(handler);
+  return arms.length > 0 && arms.every((arm) => !arm.otherwise && ways(arm.condition).every(pinned));
 }
 
 // Handler validation. `target` is a projection body: `valueType`,
@@ -6167,6 +6261,9 @@ function validateCommandBody(model, body) {
       );
     }
   }
+
+  const quantified = quantifiedConditionProblem(model, body);
+  if (quantified) throw new DomainError(quantified);
 
   for (const condition of allConditions) {
     if (!condition || condition.predicate !== 'containsAny') continue;
@@ -10360,6 +10457,7 @@ function loadPredefinedModel(index) {
 // Around it, the cycle against a whole DCB event store – head, reads,
 // the append and its condition – is `handleCommand` and
 // `projectFromStore`, one attempt each (_Through a store_, below).
+// A consumer that keeps following one folds in steps: `resumableFold`.
 //
 // **Closures, not generated code.** Every handler compiles to a small
 // JavaScript function `(state, event, tags) => state`, one per handler
@@ -10400,8 +10498,8 @@ function loadPredefinedModel(index) {
 //
 // **Time is compared by what it names** (11.0): two datetimes as
 // instants, whatever their offsets, two durations by length
-// (`evTimeOrder`) – known by their values, since nothing here carries
-// types. Arithmetic (`evArithmetic`) moves a datetime by a duration and
+// (`evTimeOrder`) – unless a side's declared type says it is no time, so
+// a `string` holding "PT60S" is text (`evMayBeTimes`). Arithmetic (`evArithmetic`) moves a datetime by a duration and
 // writes the result in UTC. A time given to a command or in a Given
 // that is none – a datetime without its offset – is an error.
 //
@@ -10591,7 +10689,7 @@ function evAsNumber(value, where) {
 // Two times in order (11.0): -1, 0 or 1 when both are datetimes –
 // ordered as the instants they name, whatever their offsets – or both
 // durations, by length; null for anything else, which compares as it
-// always did. Nothing here knows a type, so a time is known by its value
+// always did. Whether the two are times at all is `evMayBeTimes`' to say
 // (see _Time_, model.js).
 function evTimeOrder(l, r) {
   let a = datetimeInstant(l);
@@ -10602,6 +10700,15 @@ function evTimeOrder(l, r) {
   }
   if (a === null || b === null) return null;
   return a < b ? -1 : a > b ? 1 : 0;
+}
+
+// Whether a comparison may be one of times, by the types its sides
+// resolve to (`{propertyType}`, or null where that is not known: a
+// literal, an event nobody defined): not when either is known to be
+// something else. A string that merely looks like a time – "PT60S"
+// beside "PT1M" – compares as the text it is.
+function evMayBeTimes(model, ...types) {
+  return types.every((type) => !type || timeBaseOf(model, type.propertyType) !== null);
 }
 
 // `left operator right` over two values (11.0): numbers as numbers, a
@@ -10790,8 +10897,8 @@ function evCompileHandlerOperand(operand) {
 // One handler, as `(state, event, tags) => nextState` – `tags` the
 // values the read gave the projection's tags, by name, which is all a
 // branched handler's condition reads besides the event.
-function evCompileHandler(handler, label) {
-  if (isConditionalHandler(handler)) return evCompileBranchedHandler(handler, label);
+function evCompileHandler(model, target, handler, label) {
+  if (isConditionalHandler(handler)) return evCompileBranchedHandler(model, target, handler, label);
   return evCompileOperation(handler, handler.event, label);
 }
 
@@ -10799,10 +10906,16 @@ function evCompileHandler(handler, label) {
 // its first arm whose condition holds, or `otherwise`, or nothing – so
 // separate `if`s all apply, one after the other, and a self-transfer
 // decrements and then increments.
-function evCompileBranchedHandler(handler, label) {
+function evCompileBranchedHandler(model, target, handler, label) {
+  const typeOf = (operand) => {
+    const propertyType = operandSource(operand) === 'parameter'
+      ? (projectionTagParams(target).find((tag) => tag.name === operand.parameterName) || {}).tagType
+      : evOwn(model['event-definitions'], handler.event) && handlerFieldType(model, handler.event, operand);
+    return propertyType ? { propertyType } : null;
+  };
   const chains = handlerChains(handler).map((step) => ({
     arms: (Array.isArray(step.branches) ? step.branches : []).filter((arm) => arm && typeof arm === 'object')
-      .map((arm) => ({ holds: evCompileHandlerCondition(arm.condition), apply: evCompileOperation(arm, handler.event, label) })),
+      .map((arm) => ({ holds: evCompileHandlerCondition(model, arm.condition, typeOf), apply: evCompileOperation(arm, handler.event, label) })),
     otherwise: step.otherwise && typeof step.otherwise === 'object'
       ? evCompileOperation(step.otherwise, handler.event, label) : null,
   }));
@@ -10820,9 +10933,9 @@ function evCompileBranchedHandler(handler, label) {
 // A handler's condition, as `(event, tags) => boolean`: an event field
 // – a record's field one hop in – compared with a tag's value or a
 // literal, joined by and / or. Nothing else is in scope.
-function evCompileHandlerCondition(condition) {
+function evCompileHandlerCondition(model, condition, typeOf) {
   if (isCompoundCondition(condition)) {
-    const parts = conditionMembers(condition).map(evCompileHandlerCondition);
+    const parts = conditionMembers(condition).map((part) => evCompileHandlerCondition(model, part, typeOf));
     return Array.isArray(condition.all)
       ? (event, tags) => parts.every((part) => part(event, tags))
       : (event, tags) => parts.some((part) => part(event, tags));
@@ -10852,7 +10965,8 @@ function evCompileHandlerCondition(condition) {
   };
   const left = side(condition.leftHandSide);
   const right = side(condition.rightHandSide);
-  return (event, tags) => evApplyPredicate(condition, left(event, tags), right(event, tags));
+  const times = evMayBeTimes(model, typeOf(condition.leftHandSide), typeOf(condition.rightHandSide));
+  return (event, tags) => evApplyPredicate(condition, left(event, tags), right(event, tags), times);
 }
 
 // One operation – a handler's, or one arm's – as `(state, event) =>
@@ -10913,24 +11027,28 @@ function evCompileTargetAfresh(model, target, label) {
   const steps = new Map();
   for (const handler of target.handlers || []) {
     if (!handler || !handler.event) continue;
-    steps.set(handler.event, evCompileHandler(handler, label));
+    steps.set(handler.event, evCompileHandler(model, target, handler, label));
   }
 
   const initial = target.initialValue === undefined
     ? evNormalize(defaultInitialValue(model, target))
     : evNormalize(target.initialValue);
 
+  const step = (state, event, tags = {}) => {
+    const handle = steps.get(event.type);
+    return handle ? handle(state, event, tags) : state;
+  };
+
   return {
     types: [...steps.keys()],
+    // The fold in its parts, for `resumableFold`. Every step returns a
+    // new value, so the initial one is shared by every fold of this
+    // compiled target untouched.
     initial,
-    // Every step returns a new value, so the initial one is shared by
-    // every fold of this compiled target untouched.
+    step,
     fold: (events, tags = {}) => {
       let state = initial;
-      for (const event of events) {
-        const step = steps.get(event.type);
-        if (step) state = step(state, event, tags);
-      }
+      for (const event of events) state = step(state, event, tags);
       return evNormalize(state);
     },
   };
@@ -10951,7 +11069,8 @@ function evCompileTargetAfresh(model, target, label) {
 // choice the playground already makes for its own state, and it stays
 // until something measured says otherwise – an incremental fold only
 // helps scrubbing forwards, and pays for it with a snapshot regime that
-// a replay does not need.
+// a replay does not need. A consumer that follows a real store does
+// need it, and gets the same fold in steps: `resumableFold`, below.
 // ============================================================
 
 // The value a read gives one declared tag (`{name, tagType}`), as the
@@ -11009,7 +11128,10 @@ function evWithExplicitOptionals(model, event) {
 function foldProjection(model, events, projectionName, read, seen = []) {
   const projection = evOwn(projectionsOf(model), projectionName);
   if (projection && derivedOf(projection)) {
-    return evDeriveProjection(model, events, projectionName, read, seen);
+    return evDeriveProjection(model, projectionName, read, seen, {
+      value: (closed) => foldProjection(model, events, closed.projection, closed.read, closed.seen),
+      instances: (open) => evOpenRead(model, events, open.projection, open.bound, open.label),
+    });
   }
   const { compiled, selected } = evProjectionFold(model, events, projectionName, read);
   return compiled.fold(selected, (read && read.tags) || {});
@@ -11022,7 +11144,23 @@ function foldProjection(model, events, projectionName, read, seen = []) {
 // parameter is the value the read gave it, and the predicate decides,
 // or the operator computes. `seen` is the cycle guard – a value derived through itself
 // has nowhere to start, and the advisory said so before this error does.
-function evDeriveProjection(model, events, projectionName, read, seen = []) {
+// `source` is where an operand's projection gets its value – `value` of
+// a closed read, `instances` of an open one: folded from a log, or read
+// off a state kept elsewhere (`resumableFold`).
+function evDeriveProjection(model, projectionName, read, seen, source) {
+  const { derived, sides } = evDerivedSides(model, projectionName, read, seen);
+  const [left, right] = sides.map((side) => side.from(source));
+  if (derivedHolds(derived)) return left;
+  if (derivedComputes(derived)) return evApplyOperator(projectionName, derived, left, right);
+  const owner = evOwn(projectionsOf(model), projectionName);
+  return evApplyPredicate(derived, left, right,
+    evMayBeTimes(model, ...derivedOperands(derived).map((operand) => derivedOperandType(model, operand, owner))));
+}
+
+// The sides of a derived projection as this read makes them, left
+// first: `{reads, from}` each, `reads` listing every read the side
+// makes – `{closed}` or `{open}` – before any is made.
+function evDerivedSides(model, projectionName, read, seen) {
   if (seen.includes(projectionName)) {
     fail(`Projection "${projectionName}" derives from itself – a cycle has no value to start from.`);
   }
@@ -11042,32 +11180,37 @@ function evDeriveProjection(model, events, projectionName, read, seen = []) {
   };
   const literal = (value) => (operandSource(value) === 'parameter' ? parameter(value)
     : operandSource(value) === 'tag-literal' ? value.tagValue : evNormalize(value));
-  const readOperand = (operand) => {
-    if (operandSource(operand) === 'parameter') return parameter(operand);
-    if (operandSource(operand) === 'duration') return operand.duration;
-    // A count of a list (G3): 0 for none.
-    if (operandSource(operand) === 'count') return evAsList(readOperand(operand.count)).length;
-    if (operandSource(operand) === 'collection') {
-      const read = operand.read || {};
-      const tags = {};
-      for (const [name, value] of readTagEntries(read)) if (operandSource(value) !== 'open') tags[name] = literal(value);
-      const instances = evOpenRead(model, events, read.projection, tags, `"${operandText(read)}"`);
-      return evCollect(operand, instances, parameter);
+  // Each side as what it reads – `reads`, closed and open ones – and
+  // how it is worked out once those are there, `from(source)`.
+  const sideOf = (operand) => {
+    switch (operandSource(operand)) {
+      case 'parameter': { const value = parameter(operand); return { reads: [], from: () => value }; }
+      case 'duration': return { reads: [], from: () => operand.duration };
+      // A count of a list (G3): 0 for none.
+      case 'count': {
+        const counted = sideOf(operand.count);
+        return { reads: counted.reads, from: (source) => evAsList(counted.from(source)).length };
+      }
+      case 'collection': {
+        const held = operand.read || {};
+        const bound = {};
+        for (const [name, value] of readTagEntries(held)) if (operandSource(value) !== 'open') bound[name] = literal(value);
+        const open = { projection: held.projection, bound, label: `"${operandText(held)}"` };
+        return { reads: [{ open }], from: (source) => evCollect(model, operand, source.instances(open), parameter,
+          (named) => derivedOperandType(model, named, projection)) };
+      }
+      case 'projection-read': break;
+      default: return { reads: [], from: () => evNormalize(operand) };
     }
-    if (operandSource(operand) !== 'projection-read') return evNormalize(operand);
     if (openTagNames(operand).length) evOpenReadOutside(operand);
     const args = {};
     for (const [name, argument] of Object.entries(operand.arguments || {})) args[name] = literal(argument);
     const tags = {};
     for (const [name, value] of readTagEntries(operand)) tags[name] = literal(value);
-    return evField(foldProjection(model, events, operand.projection, { tags, args }, [...seen, projectionName]), operand.field);
+    const closed = { projection: operand.projection, read: { tags, args }, seen: [...seen, projectionName] };
+    return { reads: [{ closed }], from: (source) => evField(source.value(closed), operand.field) };
   };
-
-  const left = readOperand(derived.leftHandSide);
-  if (derivedHolds(derived)) return left;
-  const right = readOperand(derived.rightHandSide);
-  if (derivedComputes(derived)) return evApplyOperator(projectionName, derived, left, right);
-  return evApplyPredicate(derived, left, right);
+  return { derived, sides: derivedOperands(derived).map(sideOf) };
 }
 
 // One computation over two numbers, or a time and a duration (11.0;
@@ -11087,7 +11230,8 @@ function evApplyOperator(projectionName, derived, left, right) {
 // is, its condition-bearing handlers seeing every tag's value. An event
 // carrying no value for an open tag belongs to no instance; one
 // carrying two (a transfer's `from` and `to` of one type) belongs to
-// each. An instance at the projection's initial value is absent – that
+// each. Tags of one type take a value each: `Share(a, *)`, tagged by
+// owner and invitee, reads a share naming a and b as b's, never as a's. An instance at the projection's initial value is absent – that
 // is how setting the initial value deletes. Instances come in the order
 // of their first event.
 // ============================================================
@@ -11106,10 +11250,11 @@ function evOpenReadOutside(read) {
   fail(`${operandText(read)} leaves a tag open – it is read inside count, sum, min, max, average, any or all.`);
 }
 
-// The present instances of `projectionName` matching `bound` – its
-// bound tags' values by name – as `[{tags, value}]`, `tags` every tag's
-// value by name.
-function evOpenRead(model, events, projectionName, bound, label) {
+// An open read, prepared: the projection compiled, the tags its query
+// carries, and `instancesOf(event)`, the instances one event belongs
+// to, each as every tag's value by name. `bound` is the bound tags'
+// values by name.
+function evOpenFold(model, projectionName, bound, label) {
   const projection = evOwn(projectionsOf(model), projectionName);
   if (!projection) fail(`${label} reads "${projectionName}", which this model does not define.`);
   if (derivedOf(projection)) fail(`${label} leaves a tag of ${projectionName} open, which is derived – an open read collects a folded projection's instances.`);
@@ -11117,11 +11262,11 @@ function evOpenRead(model, events, projectionName, bound, label) {
   const open = declared.filter((tag) => evOwn(bound, tag.name) === undefined);
   if (!open.length) fail(`${label} leaves no tag open.`);
   if (open.length === declared.length) fail(`${label} leaves every tag open – at least one stays bound.`);
-  const queryTags = [...new Set(declared.filter((tag) => !open.includes(tag))
-    .flatMap((tag) => evReadTagLeaves(model, projectionName, tag, evOwn(bound, tag.name)))
+  const boundLeaves = declared.filter((tag) => !open.includes(tag))
+    .flatMap((tag) => evReadTagLeaves(model, projectionName, tag, evOwn(bound, tag.name)));
+  const queryTags = [...new Set(boundLeaves
     .map((leaf) => renderTag(identifierTypeOf(model, leaf.type), String(leaf.value))))];
   const compiled = evCompileTarget(model, projection, `projection "${projectionName}"`);
-  const selected = evSelectEvents(model, events, compiled.types, queryTags);
   // The identifier type each open tag is keyed by: one, for a scalar
   // tag type – a record's tag fields would make an instance of several.
   const keyed = open.map((tag) => {
@@ -11131,49 +11276,85 @@ function evOpenRead(model, events, projectionName, bound, label) {
     }
     return { name: tag.name, type: leaves[0].identifierType };
   });
-  const instances = new Map();
-  for (const raw of selected) {
-    const event = evWithExplicitOptionals(model, raw);
+  const instancesOf = (event) => {
     const definition = evOwn(model['event-definitions'], event.type);
-    if (!definition || !compiled.types.includes(event.type)) continue;
+    if (!definition || !compiled.types.includes(event.type)) return [];
     const leaves = eventTagLeaves(model, definition);
-    // Each open tag's values in this event; none for one leaves it out.
-    let combos = [{}];
-    for (const { name, type } of keyed) {
-      const values = [];
-      for (const leaf of leaves.filter((l) => l.identifierType === type)) {
+    // The values this event carries of a type, one per place it names
+    // one – a list once per value it holds.
+    const carried = new Map();
+    for (const { type } of keyed) {
+      if (carried.has(type)) continue;
+      const values = leaves.filter((leaf) => leaf.identifierType === type).flatMap((leaf) => {
         const held = evOwn(event.data, leaf.property);
-        for (const element of leaf.isList ? evAsList(held) : [held]) {
-          const value = evNormalize(leaf.field === null ? element : evOwn(element, leaf.field));
-          if (value !== null && value !== undefined && !values.some((v) => evDeepEqual(v, value))) values.push(value);
-        }
+        const own = (leaf.isList ? evAsList(held) : [held])
+          .map((element) => evNormalize(leaf.field === null ? element : evOwn(element, leaf.field)))
+          .filter((value) => value !== null && value !== undefined);
+        return leaf.isList ? uniq(own) : own;
+      });
+      // A bound tag of the same type takes its value first: a share
+      // naming a and b is, to `Share(a, *)`, the one with b – and with
+      // a only where a shared with a.
+      for (const leaf of boundLeaves.filter((one) => one.type === type)) {
+        const at = values.findIndex((value) => String(value) === String(leaf.value));
+        if (at < 0) return [];
+        values.splice(at, 1);
       }
-      combos = combos.flatMap((combo) => values.map((value) => ({ ...combo, [name]: value })));
+      carried.set(type, values);
     }
-    for (const combo of combos) {
-      const key = JSON.stringify(keyed.map(({ name }) => combo[name]));
-      if (!instances.has(key)) instances.set(key, { tags: { ...bound, ...combo }, events: [] });
+    // Each open tag takes one of them, no two the same one; none left
+    // for a tag leaves the event out.
+    let combos = [{ taken: [], tags: {} }];
+    for (const { name, type } of keyed) {
+      combos = combos.flatMap(({ taken, tags }) => carried.get(type)
+        .map((value, at) => ({ taken: [...taken, `${type} ${at}`], tags: { ...tags, [name]: value }, place: `${type} ${at}` }))
+        .filter((combo) => !taken.includes(combo.place)));
+    }
+    const instances = new Map();
+    for (const { tags } of combos) {
+      const key = JSON.stringify(keyed.map(({ name }) => tags[name]));
+      if (!instances.has(key)) instances.set(key, { key, tags: { ...bound, ...tags } });
+    }
+    return [...instances.values()];
+  };
+  return { compiled, queryTags, instancesOf };
+}
+
+// The present instances of `projectionName` matching `bound`, as
+// `[{tags, value}]`.
+function evOpenRead(model, events, projectionName, bound, label) {
+  const { compiled, queryTags, instancesOf } = evOpenFold(model, projectionName, bound, label);
+  const instances = new Map();
+  for (const raw of evSelectEvents(model, events, compiled.types, queryTags)) {
+    const event = evWithExplicitOptionals(model, raw);
+    for (const { key, tags } of instancesOf(event)) {
+      if (!instances.has(key)) instances.set(key, { tags, events: [] });
       instances.get(key).events.push(event);
     }
   }
-  const out = [];
-  for (const instance of instances.values()) {
-    const value = compiled.fold(instance.events, instance.tags);
-    if (!evDeepEqual(value, compiled.initial)) out.push({ tags: instance.tags, value });
-  }
-  return out;
+  return evPresent(compiled, [...instances.values()].map(({ tags, events: own }) => ({ tags, value: compiled.fold(own, tags) })));
+}
+
+// The instances that are there: those not at the initial value.
+function evPresent(compiled, instances) {
+  return instances.filter(({ value }) => !evDeepEqual(value, compiled.initial));
 }
 
 // A collection function over an open read's instances. `where` keeps
 // the instances it holds for, reading `value` (`value.field` of a
 // record), the names in scope – a parameter, and in a command an alias
-// already bound, each through `named(operand)` – and literals. Over nothing: count and sum 0; min, max and average null;
+// already bound, each through `named(operand)`, of the type `typeOf(operand)` – and
+// literals. Over nothing: count and sum 0; min, max and average null;
 // any false; all true. Without a `where`, any says whether an instance
 // is present at all and all holds – every present instance is there.
 // A null value holds no number, and the numeric ones skip it.
-function evCollect(operand, instances, named) {
+function evCollect(model, operand, instances, named, typeOf) {
   const label = `"${operandText(operand)}"`;
-  const holds = operand.where === undefined ? null : evCompileWhere(operand.where, named, label);
+  const holds = operand.where === undefined ? null : evCompileWhere(model, operand.where, named, label, (side) => {
+    if (operandSource(side) !== 'instance-value') return typeOf(side);
+    const target = evOwn(projectionsOf(model), operand.read.projection);
+    return side.field === undefined ? { propertyType: target.valueType } : recordFieldType(model, target.valueType, side.field);
+  });
   const kept = holds ? instances.filter((instance) => holds(instance.value)) : instances;
   // Over a record's field (11.0), `sum(P(x, *).seats)`: that field of each.
   const field = operand.read && operand.read.field;
@@ -11202,9 +11383,9 @@ function evCollect(operand, instances, named) {
 
 // A `where`, as `(value) => boolean`. An alias is read when first
 // compared, as anywhere: over no instance it is not read at all.
-function evCompileWhere(condition, named, label) {
+function evCompileWhere(model, condition, named, label, typeOf) {
   if (isCompoundCondition(condition)) {
-    const parts = conditionMembers(condition).map((part) => evCompileWhere(part, named, label));
+    const parts = conditionMembers(condition).map((part) => evCompileWhere(model, part, named, label, typeOf));
     return Array.isArray(condition.all)
       ? (value) => parts.every((part) => part(value))
       : (value) => parts.some((part) => part(value));
@@ -11228,7 +11409,8 @@ function evCompileWhere(condition, named, label) {
   };
   const left = side(condition.leftHandSide);
   const right = side(condition.rightHandSide);
-  return (value) => evApplyPredicate(condition, left(value), right(value));
+  const times = evMayBeTimes(model, typeOf(condition.leftHandSide), typeOf(condition.rightHandSide));
+  return (value) => evApplyPredicate(condition, left(value), right(value), times);
 }
 
 function evProjectionFold(model, events, projectionName, read) {
@@ -11240,6 +11422,130 @@ function evProjectionFold(model, events, projectionName, read) {
   const selected = evSelectEvents(model, events, compiled.types, queryTags)
     .map((event) => evWithExplicitOptionals(model, event));
   return { compiled, selected };
+}
+
+// The same fold in steps, for a consumer that follows a store and must
+// not replay it for every event – a dashboard over a real one:
+//
+//   { query, start, step(state, event) → state, value(state) }
+//
+// `params` are the read's tags and arguments by name, as
+// `projectFromStore` takes them. `query` is what to read, in the order
+// the store gives it. `step` takes one stored event – `{type, data,
+// tags}`, the tags as stored – and returns the state after it; an event
+// the query does not match leaves the state as it was, so one stream may
+// feed many folds. A state is data: it may be kept as JSON and resumed
+// from later, together with the position of the last event stepped over,
+// which is the caller's to remember. It holds one entry per projection
+// folded in the end, so a derived projection – never folded itself –
+// resumes like any other, and always reads its operands as of one event.
+// An open read's entry (11.0) holds every instance seen so far by its
+// open tags' values, in the order of each one's first event – those back
+// at the initial value too, since the order is theirs to keep.
+//
+// Which instance an event belongs to is read off its data by its
+// definition, so a model that opens a tag has to define the events it
+// folds: without one the instances would silently be none.
+//
+// A state is worth keeping only as long as the model says the same, and
+// only the caller knows that.
+//
+// A step leaves the state it was given as it was, so it copies what it
+// changes. An open read's instances are therefore spread over buckets:
+// copying every instance at every event would cost seconds over a few
+// thousand of them.
+const EV_BUCKETS = 256;
+function evBucketOf(key) {
+  let hash = 0;
+  for (let i = 0; i < key.length; i++) hash = (Math.imul(hash, 31) + key.charCodeAt(i)) | 0;
+  return (hash >>> 0) % EV_BUCKETS;
+}
+
+function resumableFold(model, projectionName, params) {
+  const body = evOwn(projectionsOf(model), projectionName);
+  if (!body) fail(`This model has no projection "${projectionName}".`);
+  const top = { projection: projectionName, read: { tags: {}, args: {} }, seen: [] };
+  for (const tag of projectionTagParams(body)) top.read.tags[tag.name] = evOwn(params || {}, tag.name);
+  for (const argument of body.arguments || []) top.read.args[argument.name] = evOwn(params || {}, argument.name);
+
+  const folds = [];
+  const places = new Map();
+  const placeOf = ({ closed, open }) => JSON.stringify(open
+    ? ['open', open.projection, open.bound] : ['closed', closed.projection, closed.read.tags, closed.read.args]);
+  const place = (at, fold) => {
+    if (places.has(placeOf(at))) return;
+    places.set(placeOf(at), folds.length);
+    folds.push(fold());
+  };
+  const collect = (at) => {
+    if (at.open) {
+      const { projection, bound, label } = at.open;
+      place(at, () => {
+        const fold = evOpenFold(model, projection, bound, label);
+        const unknown = fold.compiled.types.find((type) => !evOwn(model['event-definitions'], type));
+        if (unknown) fail(`${label} leaves a tag open, so "${unknown}" has to be defined: its definition says which instance an event belongs to.`);
+        return {
+          ...fold,
+          start: { count: 0, buckets: {} },
+          step: (state, event) => fold.instancesOf(event).reduce(({ count, buckets }, { key, tags }) => {
+            const at = evBucketOf(key);
+            const bucket = evOwn(buckets, at) || {};
+            const held = evOwn(bucket, key);
+            const next = { at: held ? held.at : count, tags, state: fold.compiled.step(held ? held.state : fold.compiled.initial, event, tags) };
+            return { count: held ? count : count + 1, buckets: { ...buckets, [at]: { ...bucket, [key]: next } } };
+          }, state),
+          valueOf: (state) => evPresent(fold.compiled,
+            Object.values(state.buckets).flatMap((bucket) => Object.values(bucket)).sort((a, b) => a.at - b.at)
+              .map(({ tags, state: own }) => ({ tags, value: evNormalize(own) }))),
+        };
+      });
+      return;
+    }
+    const { projection: name, read, seen } = at.closed;
+    const projection = evOwn(projectionsOf(model), name);
+    if (projection && derivedOf(projection)) {
+      for (const side of evDerivedSides(model, name, read, seen).sides) side.reads.forEach(collect);
+      return;
+    }
+    place(at, () => {
+      const queryTags = projectionQueryTags(model, name, read);
+      const compiled = evCompileTarget(model, projection, `projection "${name}"`);
+      return {
+        compiled, queryTags, start: compiled.initial, step: (state, event) => compiled.step(state, event, read.tags), valueOf: evNormalize,
+      };
+    });
+  };
+  collect({ closed: top });
+
+  // One item per tag set, as a read through rounds merges them.
+  const items = new Map();
+  for (const { compiled, queryTags } of folds) {
+    if (!compiled.types.length) continue;
+    const tags = [...queryTags].sort();
+    const key = JSON.stringify(tags);
+    if (!items.has(key)) items.set(key, { types: new Set(), tags });
+    for (const type of compiled.types) items.get(key).types.add(type);
+  }
+  const valueAt = (state, at) => { const index = places.get(placeOf(at)); return folds[index].valueOf(state[index]); };
+  const valueIn = (state) => {
+    const source = {
+      value: (closed) => (derivedOf(evOwn(projectionsOf(model), closed.projection))
+        ? evDeriveProjection(model, closed.projection, closed.read, closed.seen, source) : valueAt(state, { closed })),
+      instances: (open) => valueAt(state, { open }),
+    };
+    return source;
+  };
+  return {
+    query: [...items.values()].map(({ types, tags }) => ({ types: [...types].sort(), tags })),
+    start: folds.map(({ start }) => start),
+    step(state, event) {
+      const explicit = evWithExplicitOptionals(model, event);
+      const carried = new Set(event.tags || []);
+      return folds.map(({ queryTags, step }, at) => (
+        queryTags.every((tag) => carried.has(tag)) ? step(state[at], explicit) : state[at]));
+    },
+    value: (state) => evNormalize(valueIn(state).value(top)),
+  };
 }
 
 // ============================================================
@@ -11336,7 +11642,8 @@ function evReadOperand(operand, scope) {
       const read = operand.read || {};
       const key = evInlineKey(read, scope);
       if (!scope.inline.has(key)) scope.inline.set(key, evOpenReadInScope(read, scope));
-      return evCollect(operand, scope.inline.get(key).instances, (name) => evReadOperand(name, scope));
+      return evCollect(scope.model, operand, scope.inline.get(key).instances, (name) => evReadOperand(name, scope),
+        (name) => evOperandType(name, scope));
     }
     case 'enum-member':
       return operand.enumMember;
@@ -11369,6 +11676,16 @@ function evReadOperand(operand, scope) {
     default:
       return evNormalize(operand);
   }
+}
+
+// The type an operand holds in a command's scope – inside a loop over
+// an open read, `value`'s too – or null where that is not known.
+function evOperandType(operand, scope) {
+  const { model, body } = scope;
+  return resolveOperandType(operand, {
+    boundary: body.boundary || [], commandProperties: commandScopeProperties(model, body), model,
+    instanceValue: scope.loop ? scope.loop.valueType : null,
+  });
 }
 
 // What a read in place is cached under: its spelling (`readKey`) –
@@ -11625,9 +11942,11 @@ function evResolveBinding(model, events, body, binding, scope) {
 // against the price submitted for that product.
 // ============================================================
 
-function evApplyPredicate(condition, left, right) {
+// `times` says whether the two sides may be times (`evMayBeTimes`).
+function evApplyPredicate(condition, left, right, times) {
   const l = evNormalize(left);
   const r = evNormalize(right);
+  const timeOrder = (a, b) => (times ? evTimeOrder(a, b) : null);
   let held;
 
   switch (condition.predicate) {
@@ -11636,14 +11955,14 @@ function evApplyPredicate(condition, left, right) {
     case 'isTrue': held = l === true; break;
     case 'isFalse': held = l === false; break;
     // Two times are equal when they name one instant, or are as long.
-    case 'equals': held = evTimeOrder(l, r) === 0 || evDeepEqual(l, r); break;
+    case 'equals': held = timeOrder(l, r) === 0 || evDeepEqual(l, r); break;
     case 'equalsAny':
       // Membership is repeated equality – a null left is simply not a
       // member unless listed – and an empty list holds for nothing
       // (negated: for everything), which the advisory said ahead of
       // time. A non-list right (a defect the advisories flag) wraps to
       // one entry rather than erroring: a defective model evaluates.
-      held = evAsList(r).some((entry) => evTimeOrder(l, entry) === 0 || evDeepEqual(l, entry));
+      held = evAsList(r).some((entry) => timeOrder(l, entry) === 0 || evDeepEqual(l, entry));
       break;
     case 'countEquals': held = evAsList(l).length === r; break;
     case 'countLessThan': held = evAsList(l).length < r; break;
@@ -11673,7 +11992,7 @@ function evApplyPredicate(condition, left, right) {
       {
         // Two times by the instants they name or by length (11.0) – a
         // datetime's text would order `11:30+02:00` after `10:00Z`.
-        const order = evTimeOrder(l, r);
+        const order = timeOrder(l, r);
         const [a, b] = order === null ? [l, r] : [order, 0];
         if (condition.predicate === 'lessThan') held = a < b;
         else if (condition.predicate === 'lessThanOrEquals') held = a <= b;
@@ -11744,12 +12063,16 @@ function evCheckCondition(model, body, condition, scope) {
     return evReadOperand(operand, scope);
   };
 
+  // Of one element where the condition reads one, so a list's type is
+  // its element's.
+  const times = evMayBeTimes(model, ...conditionOperands(condition)
+    .filter((operand) => !Array.isArray(operand)).map((operand) => evOperandType(operand, scope)));
   const check = (index) => {
     const left = readAt(condition.leftHandSide, index);
     const right = condition.rightHandSide === undefined
       ? undefined
       : readAt(condition.rightHandSide, index);
-    return { held: evApplyPredicate(condition, left, right), left, right, index };
+    return { held: evApplyPredicate(condition, left, right, times), left, right, index };
   };
 
   if (!fannedSources.length) return check(null);
@@ -11984,7 +12307,7 @@ function evDecide(model, events, commandName, args, collect) {
           const outer = { args: scope.args, loop: scope.loop };
           for (const element of elements) {
             scope.args = Object.assign(Object.create(null), outer.args, element.names);
-            scope.loop = { names: Object.keys(element.names), value: element.value, hasValue: element.hasValue };
+            scope.loop = { names: Object.keys(element.names), value: element.value, hasValue: element.hasValue, valueType: loopValueType(model, step) };
             let refused;
             try {
               refused = run(loopSteps(step), [...at, 'each']);
@@ -12035,9 +12358,23 @@ function evDecide(model, events, commandName, args, collect) {
 //
 // The result carries `query`, the items the deciding run read – what an
 // append condition has to cover.
+function evDecideThroughPort(model, read, commandName, args) {
+  const { result, query } = evThroughRounds(model, read, `"${commandName}"`,
+    (port, collecting) => evDecide(model, port, commandName, args, collecting));
+  return { ...result, query };
+}
+
+// The rounds themselves, around any evaluation that takes a port:
+// `evaluate(port, collecting)` is run dry until it asks for nothing
+// new, then once more for its result.
+//
+// `whole` asks everything again whenever a round adds something, so the
+// last call answers all of it and the result is as of one moment. A
+// command does without: its append condition covers what came between
+// its calls.
 const EV_MAX_READ_ROUNDS = 64;
 
-function evDecideThroughPort(model, read, commandName, args) {
+function evThroughRounds(model, read, what, evaluate, { whole = false } = {}) {
   const keyOf = (tags) => JSON.stringify([...tags].sort());
   const fetched = new Map();
   let asked = new Map();
@@ -12059,9 +12396,10 @@ function evDecideThroughPort(model, read, commandName, args) {
 
   for (let rounds = 0; ; rounds++) {
     missing = new Map();
-    try { evDecide(model, port, commandName, args, true); } catch (error) { /* the deciding run reports it */ }
+    try { evaluate(port, true); } catch (error) { /* the deciding run reports it */ }
     if (!missing.size) break;
-    if (rounds === EV_MAX_READ_ROUNDS) fail(`"${commandName}" kept asking for more reads.`);
+    if (rounds === EV_MAX_READ_ROUNDS) fail(`${what} kept asking for more reads.`);
+    if (whole) for (const { tags, types } of fetched.values()) note(missing, tags, types);
     // A tag set asked again with more types is fetched again whole, so
     // every fold over it reads one answer.
     const items = [...missing.values()].map(({ tags, types }) => ({
@@ -12071,6 +12409,7 @@ function evDecideThroughPort(model, read, commandName, args) {
     const answered = read(items) || [];
     for (const item of items) {
       fetched.set(keyOf(item.tags), {
+        tags: item.tags,
         types: new Set(item.types),
         events: answered.filter((event) => item.types.includes(event.type) && evMatchesTags(model, event, item.tags)),
       });
@@ -12079,9 +12418,9 @@ function evDecideThroughPort(model, read, commandName, args) {
 
   asked = new Map();
   missing = new Map();
-  const result = evDecide(model, port, commandName, args, false);
-  if (missing.size) throw new Error(`"${commandName}" read past what its dry runs fetched.`);
-  return { ...result, query: [...asked.values()].map(({ tags, types }) => ({ tags, types: [...types].sort() })) };
+  const result = evaluate(port, false);
+  if (missing.size) throw new Error(`${what} read past what its dry runs fetched.`);
+  return { result, query: [...asked.values()].map(({ tags, types }) => ({ tags, types: [...types].sort() })) };
 }
 
 // The boundary as a plain value – every instance it bound and every
@@ -12427,8 +12766,12 @@ function runProjectionScenario(model, spec) {
 //   read(query)               → [{ position, event: { type, data, tags } }]
 //   append(events, condition) → { position } | { integrity: true }
 //
-// in the DCB specification's shapes, positions as numbers; any throw is
-// the store failing. One attempt:
+// in the DCB specification's shapes; any throw is the store failing. A
+// position is whatever the store says it is – a number, a string – and
+// is handed back, never compared or counted with: only the store knows
+// its order. What this relies on instead is that `read` answers in that
+// order, so the last event of an answer is at the last position read.
+// One attempt:
 //
 //   one read    read(query) → decide → after = last position read
 //               → append(events, failIfEventsMatch: query, after)
@@ -12470,20 +12813,16 @@ function evHead(store, record) {
   return position;
 }
 
-// A read port over the store; `last` is the highest position it saw,
-// `cut` a position nothing after which is folded.
-function evStorePort(store, record, { cut, onRead } = {}) {
+// A read port over the store; `last` is the position of the last event
+// its latest answer ended with.
+function evStorePort(store, record, { onRead } = {}) {
   const port = (items) => {
     if (onRead) onRead();
     const query = items.map(({ types, tags }) => ({ types: [...types], tags: [...tags] }));
     const answered = evStoreCall(record, 'read', { query }, () => store.read(query));
     record({ call: 'read', query, events: answered });
-    return answered
-      .filter(({ position }) => !cut || (cut.at !== undefined && position <= cut.at))
-      .map(({ position, event }) => {
-        if (port.last === undefined || position > port.last) port.last = position;
-        return { type: event.type, data: event.data };
-      });
+    port.last = answered.length ? answered[answered.length - 1].position : undefined;
+    return answered.map(({ event }) => ({ type: event.type, data: event.data }));
   };
   port.last = undefined;
   return port;
@@ -12554,21 +12893,24 @@ function handleCommand(model, store, commandName, args, { trace } = {}) {
 //   { outcome: 'projected', value, position }   the last position folded
 //   { outcome: 'error', message } | { outcome: 'store', message }
 //
-// One read – or, a derived projection reading one per operand, head
-// first and every read cut off at it, so the operands are folded as of
-// one position rather than each as of its own.
+// One read, whatever it folds: a derived projection's operands are asked
+// together, an item each, so they are folded as of one position rather
+// than each as of its own. What they read hangs off the parameters
+// alone, so one round finds it all (`evThroughRounds`).
 function projectFromStore(model, store, projectionName, params, { trace } = {}) {
   const record = trace ? (entry) => trace.push(entry) : () => {};
   const body = evOwn(projectionsOf(model), projectionName);
   if (!body) return { outcome: 'error', message: `This model has no projection "${projectionName}".` };
   try {
-    const cut = derivedOf(body) ? { at: evHead(store, record) } : null;
-    const port = evStorePort(store, record, { cut });
+    const port = evStorePort(store, record);
     const tags = {};
     const args = {};
     for (const tag of projectionTagParams(body)) tags[tag.name] = evOwn(params, tag.name);
     for (const argument of body.arguments || []) args[argument.name] = evOwn(params, argument.name);
-    const value = evNormalize(foldProjection(model, port, projectionName, { tags, args }));
+    const fold = (events) => foldProjection(model, events, projectionName, { tags, args });
+    const value = evNormalize(derivedOf(body)
+      ? evThroughRounds(model, port, `Projection "${projectionName}"`, fold, { whole: true }).result
+      : fold(port));
     return { outcome: 'projected', value, position: port.last };
   } catch (error) {
     if (error instanceof EvStoreFailure) return { outcome: 'store', message: error.message };
@@ -12631,6 +12973,7 @@ if (typeof module !== 'undefined' && module.exports) {
     runProjectionScenario,
     handleCommand,
     projectFromStore,
+    resumableFold,
     memoryStore,
   };
 }
@@ -19083,6 +19426,11 @@ a list projection, or list(P(x, *)):
   emit Counted { memberId, requested: count(bookIds) }
 Conditions join comparisons with and / or – and binds tighter – grouped in brackets:
   require a > 0 and (b == c or d is true) else reject "<message>"
+A comparison reading each – Status(each ids) == Open – holds when it holds for every element, and
+for none at all. So refuse over a single element with require, or with an if and its else; an if
+that rejects on such a comparison, or negates it, is advised, since it would hold only when all
+elements are so. Two of them joined with or mean all the one or all the other, and are advised too:
+name the values in one, Status(each ids) in [Open, Paused], or check each in a for each.
 
 A command's steps run top-down, in written order:
   require <condition> else reject "<message>"     (refuses unless the condition holds)
@@ -19636,7 +19984,7 @@ const SOURCE_REFERENCE_GOTCHAS = `## Gotchas
 
 - Value types are nominal. An emitted value, a read's tag and what a handler sets take their declared type exactly: a CourseId does not fill a string property, a string parameter does not read a CourseId tag, an integer does not fill a Seats property, and set event.data.customerId does not fill a projection holding a ShareInviteeId. Literals fit any matching base type. There is no cast. A read gives the type its projection declares, so declare the type the read's value goes on to fill. Role tag types (ShareOwnerId, ShareInviteeId) are not needed: tag the event by CustomerId twice and let the handler pick the role with if event.data.invitee == customerId.
 - An event property of a tag type must be one of the event's tags. So a command that reads by an identifier and stores it on an event needs that event tagged by it.
-- A handler runs for every event of its type that carries the projection's tags; its conditions only choose what it does with one. An event naming two values of a projection's tag type (from and to, owner and invitee) reaches both instances, so its handler says which side it is on: on MoneyTransferred { if event.data.from == accountId => decrement event.data.amount  if event.data.to == accountId => increment event.data.amount }. A condition reads only the event and the projection's tags – what depends on another projection's value is the command's to decide, onto the event.
+- A handler runs for every event of its type that carries the projection's tags; its conditions only choose what it does with one. An event naming two values of a projection's tag type (from and to, owner and invitee) reaches both instances, so its handler says which side it is on: on MoneyTransferred { if event.data.from == accountId => decrement event.data.amount  if event.data.to == accountId => increment event.data.amount }. A condition reads only the event and the projection's tags – what depends on another projection's value is the command's to decide, onto the event. A projection tagged by one type twice (owner and invitee) needs each of them compared in every branch: on Shared { if event.data.owner == owner and event.data.invitee == invitee => set true }.
 - A read needs a value for each tag, and is made only when a step reached needs it. So read by an optional parameter, or emit it into a required property, inside if x is not empty => … or after require x is not empty – not in a command of its own.
 - Cases that end differently are arms of one command, not one command each: if … => emit A { … }  else if … => emit B { … }  else => reject "…". Each arm that emits and each message owes a scenario.
 - "tag x?: T" is allowed: an event whose x is null carries no such tag, and a projection tagged by T does not see it.

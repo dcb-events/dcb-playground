@@ -191,6 +191,13 @@ and prune what no longer holds.
   with no events; the emissions reached are one append, and none is
   `then nothing`. `require c else reject "m"` stays a step of its own
   – the shorthand for `if not c => reject "m"`, and the common case.
+  **Not over `each`**: a comparison over it holds for every element,
+  negated or not, so `if not S(each ids) == Open => reject` refuses
+  only when *no* element is open, where `require` refuses when *one*
+  is not. Changing what `if` quantifies would have made `if S(each
+  ids) == Open => emit` mean "any", so the meaning stays and the two
+  shapes that read wrong are advised (`quantifiedConditionProblem`,
+  model.js): an arm that rejects on or negates one, and an `or` of two.
   It replaced `conditions` (all checked first) and `publishes` (all
   published after) because branch-only rejections and per-case emits
   were what the migrations could not merge without a guard; guarded
@@ -570,7 +577,13 @@ and prune what no longer holds.
   compares a carrying field with the tag (`handlerTellsCarriersApart`)
   — simple and safe: an `else` counts only inside a chain that names
   one. Its message suggests the condition first, then splitting the
-  event or listing one tag. Role tag types and split events are no
+  event or listing one tag. **A projection tagged by one type twice**
+  (`ShareActive (tag owner: CustomerId, tag invitee: CustomerId)`)
+  needs more: every branch compares each of those tags with a field of
+  its own, and there is no `else` (`handlerPinsTags`), since a share of
+  a with b also reaches `ShareActive(a, a)`. An open read gives tags of
+  one type a value each, so `ShareActive(a, *)` never finds a itself in
+  that share (`evOpenFold`, evaluate.js). Role tag types and split events are no
   longer needed for this; they remain the way to a *narrower
   boundary*, since a condition filters the fold and never the query —
   a read of `Balance(a1)` still conflicts with every transfer naming
@@ -1944,10 +1957,12 @@ Artboards: `design/dcb-queries/` (2026-10).
   side yields null; a computed time may start at null without the
   advisory a computed number gets, since a time has nothing else to
   start at.
-- **Known by value, typed by name.** The evaluator carries no types, so
-  it recognises a time by its value: two values that both read as
-  datetimes are ordered as instants, two durations by length, and
-  anything else compares as before. The advisories are nominal, as
+- **Known by value, unless the type says otherwise.** Two values that
+  both read as datetimes are ordered as instants, two durations by
+  length, and anything else compares as before – but not when either
+  side is declared something that is no time (`evMayBeTimes`,
+  evaluate.js): a `string` holding "PT60S" is not "PT1M". Where neither
+  type is known, the values decide. The advisories are nominal, as
   everywhere: an emission of `now + 15m` is a `datetime`, a datetime is
   compared with a datetime, a duration with a duration, and a string
   opposite a datetime must be one. `type Deadline = datetime` – a
@@ -2249,11 +2264,10 @@ Artboards: `design/dcb-queries/` (2026-10).
   2. A store port in the DCB specification's shapes (query items,
      sequenced events, an append condition with `after`, an integrity
      failure), and the decision cycle around `evDecideThroughPort` –
-     head or reads, the condition, a derived projection cut off at
-     head – as `handleCommand` and `projectFromStore` (evaluate.js),
+     head or reads, the condition, a derived projection as of one
+     position – as `handleCommand` and `projectFromStore` (evaluate.js),
      with a trace, and `memoryStore`. The runtime's `runtime.js`
-     shrinks to the adapter (positions as BigInt, field names, jco's
-     error payloads).
+     shrinks to the adapter (field names, jco's error payloads).
   3. The OpenAPI builder (the runtime's `contract.js`) moves here.
   4. The playground: the store trace per command, Export OpenAPI, and
      `executionBlockers` as a severity of its own above the
@@ -2275,6 +2289,17 @@ Artboards: `design/dcb-queries/` (2026-10).
   step by `path` as well as its index among the rules; a `reject`
   has no index. The append condition is the reads the run made
   (_The read port_), so a runtime keeps taking `query` as it is.
+- **A fold in steps, for one that follows a store (2026-12).** The
+  DCB Explorer keeps dashboards of projections over real stores, where
+  replaying for every event is not an option. `resumableFold` hands out
+  the same compiled fold as start, step and value, so there is no second
+  semantics to drift – held by a test comparing both after every event of
+  every projection scenario. The state is plain data and the position is
+  the caller's to remember, as positions are opaque in here. The
+  playground itself keeps replaying: its logs are short. An open read
+  (11.0) keeps a state per instance. Which instance an event belongs to
+  is read off its data by its definition, so a consumer without event
+  definitions is refused rather than shown an empty collection.
 - **One attempt; the retry is the caller's (2026-10).** A lost race
   comes back as `conflict` rather than being decided again in here.
   Retrying well means waiting – a backoff, jitter – and this layer is
@@ -2289,6 +2314,14 @@ Artboards: `design/dcb-queries/` (2026-10).
   plan – head exactly when the plan says, no restart, no call beyond
   the planned ones. The plan shares the calls' shape, not their
   values: it is not the planned rounds deferred below.
+- **Positions are opaque (2026-12).** The DCB HTTP API makes a position
+  a string only the store can order, so nothing here compares or counts
+  with one: `after` is head or the position of the answer's last event,
+  handed back as it came. The one comparison there was cut a derived
+  projection's reads off at head. It now asks for all its operands in
+  one call instead, which is as of one moment by itself and saves the
+  head and a call per operand. A test runs the scenarios against a store
+  whose positions are strings in no useful order.
 - **Weighed and deferred.** An asynchronous evaluator, or planned
   rounds computed before evaluating, so a browser could talk to a
   real store directly: only if that becomes a goal.

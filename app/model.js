@@ -1667,9 +1667,10 @@ function derivedHolds(derived) {
 // the format, `{type: 'string', format: 'date-time'}` – what `type
 // Deadline = datetime` stores.
 //
-// Nothing in the evaluator carries types, so it knows a time value by
-// its value: two that both read as datetimes are ordered as instants,
-// two that both read as durations by length.
+// The evaluator compares two values as times when both read as one –
+// datetimes as instants, durations by length – unless the declared type
+// of either says it is no time (`evMayBeTimes`, evaluate.js): text that
+// looks like a time stays text.
 // ============================================================
 
 const DATETIME_RE = /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?([Zz]|([+-])(\d{2}):(\d{2}))$/;
@@ -3419,6 +3420,53 @@ function conditionFanRoots(model, body, condition) {
   );
 }
 
+// Whether a predicate is checked once per element – it reads an `each`,
+// in place or through an alias – and so holds when it holds for all.
+function conditionIsQuantified(model, body, condition) {
+  return conditionOperands(condition).some((operand) => {
+    if (operandSource(operand) === 'projection-read') return !!readFanTag(operand);
+    return operandSource(operand) === 'alias-property'
+      && isFannedOut(model, body, (body.boundary || []).find((b) => b && b.alias === operand.alias));
+  });
+}
+
+// Where a condition over `each` holds for all and so decides something
+// other than what it reads as – or null. A `require` refuses when one
+// element fails; the `if` that looks like its opposite does not:
+//
+// - `if not S(each ids) == Open => reject`, or an arm that rejects on
+//   `S(each ids) == Closed`, holds only when every element is so, and
+//   for no element at all – one closed among open ones gets through;
+// - `A(each ids) or B(each ids)` is all A, or all B, never each one A
+//   or B.
+function quantifiedConditionProblem(model, body) {
+  const isQuantified = (leaf) => conditionIsQuantified(model, body, leaf);
+  const eitherOr = (condition) => isCompoundCondition(condition) && (
+    (!Array.isArray(condition.all) && conditionMembers(condition).filter((part) => conditionLeaves(part).some(isQuantified)).length > 1)
+    || conditionMembers(condition).some(eitherOr));
+  let problem = null;
+  const check = (condition, arm) => {
+    if (problem || !condition) return;
+    if (eitherOr(condition)) {
+      problem = `"${conditionText(condition)}" joins two conditions over each element with "or": it holds when all elements meet the one `
+        + 'or all meet the other, not when each meets either. Name the values in one condition (… in [A, B]), or check each element in a "for each".';
+      return;
+    }
+    if (!arm) return;
+    const rejects = arm.steps.some((step) => stepKind(step) === 'reject');
+    const leaf = conditionLeaves(condition).find((one) => isQuantified(one) && (rejects || one.negate));
+    if (leaf) {
+      problem = `"if ${conditionText(condition)}" holds only when "${conditionText(leaf)}" holds for every element, not when it holds for one. `
+        + `To refuse over one element, state what all must meet: require … else reject "…", or if … => … else => reject "…".`;
+    }
+  };
+  forEachStep(commandSteps(body), (step) => {
+    if (stepKind(step) === 'rule') check(step.condition, null);
+    if (stepKind(step) === 'branch') for (const arm of stepArms(step)) check(arm.condition, arm);
+  });
+  return problem;
+}
+
 // Whether an operand is read at the iteration index rather than whole.
 //
 // It is zipped when some *alias* in the same condition fans from the
@@ -4108,13 +4156,14 @@ function commandPlan(summary) {
 }
 
 // A projection's query as its readers fill it in (_DCB queries, shown_):
-// `{ calls }`, one query per read its fold makes of the store, each
+// `{ calls }`, one query per call its fold makes of the store, each
 // value a placeholder for the projection's own parameter –
-// `CourseId:{courseId}`. A folded projection reads once; a derived one
-// reads each projection it folds, under that one's own tags
-// (`foldedReads`). A command reading it asks the same items with its
-// values in place of the placeholders (`readItems`, which this is). A
-// fold that handles no event reads nothing, so it has no call.
+// `CourseId:{courseId}`. That is one call at most: a derived projection
+// asks for every projection it folds at once, an item per tag set
+// (`foldedReads`, merged as `commandPlan` merges). A command reading it
+// asks the same items with its values in place of the placeholders
+// (`readItems`, which this is). A fold that handles no event reads
+// nothing, so it has no call.
 function projectionPlan(model, projectionName) {
   const projection = projectionsOf(model)[projectionName];
   if (!projection) return { calls: [] };
@@ -4126,10 +4175,10 @@ function projectionPlan(model, projectionName) {
     tags: ownParameters(projectionTagParams(projection)),
     arguments: ownParameters(projection.arguments),
   };
+  const items = readItems(model, {}, read, {}).filter((item) => item.types.length);
   return {
-    calls: readItems(model, {}, read, {})
-      .filter((item) => item.types.length)
-      .map(({ types, tags, fannedOut }) => [{ types, tags, fannedOut }]),
+    calls: commandPlan({ queries: [], items }).calls
+      .map((call) => call.map(({ types, tags, fannedOut }) => ({ types, tags, fannedOut }))),
   };
 }
 
@@ -5088,10 +5137,27 @@ function projectionTagProblem(model, projectionName) {
   for (const eventName of projectionHandledTypes(model, projectionName)) {
     const leaves = eventTagLeaves(model, model['event-definitions'][eventName]);
     const handler = (projection.handlers || []).find((h) => h && h.event === eventName);
-    for (const type of tagTypes) {
+    for (const type of uniq(tagTypes)) {
       const carriers = leaves.filter((leaf) => leaf.identifierType === type);
-      if (carriers.length > 1 && !handlerTellsCarriersApart(handler, carriers, tags.filter((tag) => tag.tagType === type))) {
-        const tag = (tags.find((t) => t.tagType === type) || {}).name || '…';
+      const own = tags.filter((tag) => tag.tagType === type);
+      // Two of its own tags are of this type (`Share (tag owner:
+      // CustomerId, tag invitee: CustomerId)`): one condition does not
+      // say which is which. A list has no field a condition could name.
+      if (own.length > 1 && !carriers.some((leaf) => leaf.isList)) {
+        const both = own.map((tag) => `"${tag.name}"`).join(' and ');
+        if (carriers.length < own.length) {
+          return `${label} is tagged by ${type} in ${both}, but "${eventName}" names only ${carriers.length === 1 ? 'one' : carriers.length} – `
+            + `it reaches an instance only where the tags hold one value. Tag the event by each, or the projection by one.`;
+        }
+        if (handlerPinsTags(handler, carriers, own)) continue;
+        const named = own.map((tag) => carriers.find((leaf) => leaf.path === tag.name));
+        const pairs = own.map((tag, i) => `event.data.${(named.every(Boolean) ? named[i] : carriers[i]).path} == ${tag.name}`);
+        return `${label} is tagged by ${type} in ${both}, and "${eventName}" is tagged by ${type} in `
+          + `${carriers.map((leaf) => `"${leaf.path}"`).join(' and ')}, so its handler cannot tell them apart. `
+          + `Give every branch a condition on each of them (if ${pairs.join(' and ')} => …), with no else.`;
+      }
+      if (carriers.length > 1 && !handlerTellsCarriersApart(handler, carriers, own)) {
+        const tag = (own[0] || {}).name || '…';
         return `${label} is tagged by ${type}, and "${eventName}" is tagged by ` +
           `${type} in ${carriers.map((leaf) => `"${leaf.path}"`).join(' and ')}, so its handler ` +
           'fires for both and cannot tell them apart. Give its handler a condition on one of them ' +
@@ -5120,6 +5186,34 @@ function handlerTellsCarriersApart(handler, carriers, tags) {
       && paths.has(left.property === undefined ? left.eventProperty : `${left.eventProperty}.${left.property}`)
       && operandSource(right) === 'parameter' && names.has(right.parameterName);
   }));
+}
+
+// Whether every branch of a handler says which field carries which of
+// several tags of one type: each way its condition can hold compares
+// every tag with a field of its own. An `else` says nothing of the kind.
+function handlerPinsTags(handler, carriers, tags) {
+  if (!isConditionalHandler(handler)) return false;
+  const paths = new Set(carriers.map((leaf) => leaf.path));
+  // The ways a condition holds, each the comparisons it then makes.
+  const ways = (condition) => {
+    if (!isCompoundCondition(condition)) return [[condition]];
+    const parts = conditionMembers(condition).map(ways);
+    if (!Array.isArray(condition.all)) return parts.flat();
+    return parts.reduce((held, part) => (held.length * part.length > 1000 ? [[]]
+      : held.flatMap((one) => part.map((other) => [...one, ...other]))), [[]]);
+  };
+  const pinned = (leaves) => {
+    const fieldsOf = tags.map((tag) => leaves.filter((leaf) => leaf && leaf.predicate === 'equals' && !leaf.negate
+      && operandSource(leaf.leftHandSide) === 'event-property'
+      && operandSource(leaf.rightHandSide) === 'parameter' && leaf.rightHandSide.parameterName === tag.name)
+      .map(({ leftHandSide: side }) => (side.property === undefined ? side.eventProperty : `${side.eventProperty}.${side.property}`))
+      .filter((path) => paths.has(path)));
+    const assign = (at, taken) => at === tags.length
+      || fieldsOf[at].some((path) => !taken.includes(path) && assign(at + 1, [...taken, path]));
+    return assign(0, []);
+  };
+  const arms = handlerArms(handler);
+  return arms.length > 0 && arms.every((arm) => !arm.otherwise && ways(arm.condition).every(pinned));
 }
 
 // Handler validation. `target` is a projection body: `valueType`,
@@ -6165,6 +6259,9 @@ function validateCommandBody(model, body) {
       );
     }
   }
+
+  const quantified = quantifiedConditionProblem(model, body);
+  if (quantified) throw new DomainError(quantified);
 
   for (const condition of allConditions) {
     if (!condition || condition.predicate !== 'containsAny') continue;
