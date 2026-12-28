@@ -2129,6 +2129,8 @@ const state = {
   ieLink: null,             // within Export: the computed share link, once it resolves
   ieCopiedJson: false,      // brief "Copied ✓" state on the Copy JSON button
   ieCopiedLink: false,      // brief "Copied ✓" state on the Copy link button
+  previousUpdate: null,     // the 10.x model whose losses the models dialog shows before updating
+  previousOpen: false,      // the updated models' originals are unfolded there
   palette: false,           // quick open is up
   lit: null,                // a reference pinned to its source
   land: null,               // a row to bring on screen after the repaint
@@ -2288,6 +2290,74 @@ function jsonLoadForm(onSubmit, onCancel) {
       h('button', { class: 'btn ghost', onclick: onCancel }, 'Cancel')));
 }
 
+// ---------- models saved by the previous version ----------
+//
+// What this browser kept under 10.x (`previousModels`, model.js), in the
+// models dialog. Updating is one click where everything comes across;
+// where something is left out, that click shows what first. The original
+// stays either way, folded under the updated ones, to download or remove.
+
+function updatePrevious(id) {
+  run(() => {
+    updatePreviousModel(id);
+    state.previousUpdate = null;
+    state.models = false;
+    switchToModel(id);
+    toast(`${projectState()[id].name} is updated to ${MODEL_VERSION}. The original is kept – see Models.`);
+  });
+}
+
+function askPreviousUpdate(id) {
+  run(() => {
+    if (!projectState()[id] && previousModelUpdate(id).lost.length) { state.previousUpdate = id; render(); }
+    else updatePrevious(id);
+  });
+}
+
+function previousUpdatePanel(entry) {
+  const { model, lost } = previousModelUpdate(entry.id);
+  const problems = modelAdvisories(model).length;
+  return h('div', { class: 'inline-form' },
+    h('div', { class: 'q' }, `Not everything in this model can be said in ${MODEL_VERSION}`),
+    h('ul', { class: 'small' }, lost.map((line) => h('li', {}, line))),
+    h('div', { class: 'muted small' }, (problems
+      ? `After the update, Problems lists ${problems === 1 ? 'one thing' : `${problems} things`} to look at. ` : '')
+      + 'The original is kept.'),
+    h('div', { class: 'adder', style: 'margin-top:8px' },
+      h('button', { class: 'btn primary', onclick: () => updatePrevious(entry.id) }, 'Update anyway'),
+      h('button', { class: 'btn ghost', onclick: () => { state.previousUpdate = null; render(); } }, 'Cancel')));
+}
+
+function previousModelsSection() {
+  const all = previousModels();
+  const row = (entry, ...main) => h('div', { class: 'row' }, ...main,
+    h('button', {
+      class: 'btn tiny', title: 'Download the original as a JSON file',
+      onclick: () => downloadModelJson(entry, JSON.stringify(entry.envelope, null, 2)),
+    }, 'Download'),
+    removeButton('previous-model:' + entry.id, {
+      title: 'Remove the original for good',
+      confirm: 'Really remove the original?',
+      onRemove: () => { removePreviousModel(entry.id); render(); },
+    }));
+  const waiting = all.filter((entry) => !entry.updated);
+  const updated = all.filter((entry) => entry.updated);
+  return [
+    waiting.length ? h('div', { class: 'setting' },
+      h('h4', {}, 'Saved in the previous version'),
+      h('div', { class: 'why' }, `The notation has changed since. Updating a model to ${MODEL_VERSION} opens it here and keeps the original.`),
+      waiting.map((entry) => h('div', {},
+        row(entry, h('span', { style: 'flex:1; min-width:0; overflow-wrap:anywhere' }, entry.name),
+          h('button', { class: 'btn', onclick: () => askPreviousUpdate(entry.id) }, 'Update')),
+        state.previousUpdate === entry.id ? previousUpdatePanel(entry) : null))) : null,
+    updated.length ? h('details', {
+      class: 'setting', open: state.previousOpen, ontoggle: (e) => { state.previousOpen = e.target.open; },
+    },
+    h('summary', { class: 'muted small' }, `Originals of updated models (${updated.length})`),
+    updated.map((entry) => row(entry, h('span', { style: 'flex:1; min-width:0; overflow-wrap:anywhere' }, entry.name)))) : null,
+  ];
+}
+
 const CARET_ICON_SVG = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" '
   + 'stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
   + '<polyline points="6 9 12 15 18 9"></polyline></svg>';
@@ -2298,6 +2368,7 @@ function modelsModal() {
   const close = () => {
     state.models = false;
     state.newModel = false; state.loadingUrl = false; state.loadingJson = false;
+    state.previousUpdate = null;
     render();
   };
 
@@ -2365,6 +2436,7 @@ function modelsModal() {
             }
           }),
         })))) : null,
+    previousModelsSection(),
     h('div', { class: 'setting' }, h('h4', {}, 'Start a new one'), startNew),
     h('div', { class: 'setting muted small' }, 'Looking for inspiration? ',
       h('a', { href: EXAMPLES_URL, target: '_blank', rel: 'noopener' }, 'Browse the examples on dcb.events ↗')),
@@ -3762,6 +3834,7 @@ onCompact(({ shift, events, dropped }) => {
 // and the page repaints from what is really stored. Nothing else is
 // needed: the history here is checked against the log at undo time.
 window.addEventListener('storage', (e) => {
+  if (e.key === PREVIOUS_EVENT_LOG_KEY) { if (state.models) render(); return; }
   if (e.key !== EVENT_LOG_KEY && e.key !== null) return;
   bumpLogRevision();
   render();

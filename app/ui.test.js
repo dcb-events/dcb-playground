@@ -1805,6 +1805,37 @@ check('importing an older model with entities says what became of them', () => {
 });
 
 // ---------------------------------------------------------------
+// Models the previous version saved: in the models dialog, updated by a
+// click – which first shows what an update loses, when it loses any.
+// ---------------------------------------------------------------
+check('the models dialog updates a model the previous version saved', () => {
+  const key = 'dcb-playground:events:v23';
+  const at = (id, type, data) => ({ type, data: { 'dcb-model-id': id, ...data } });
+  const total = { tags: [], valueType: 'integer', isList: false, initialValue: 0, handlers: [] };
+  sandbox.localStorage.setItem(key, JSON.stringify([
+    at('plain', 'dcb-model-created', { name: 'Plain old' }),
+    at('plain', 'projection-definition-added', { name: 'Total', body: total }),
+    at('scripted', 'dcb-model-created', { name: 'Scripted old' }),
+    at('scripted', 'projection-definition-added', { name: 'Total', body: { ...total, script: { initialState: 0 } } }),
+  ]));
+  const buttons = (label) => findAll(sandbox.modelsModal(), (n) => n.tag === 'button' && textOf(n) === label);
+  try {
+    eq(buttons('Update').length, 2, 'both offered');
+    sandbox.askPreviousUpdate('plain');
+    eq([sandbox.activeModelId(), sandbox.state.previousUpdate], ['plain', null], 'one click where nothing is lost');
+    sandbox.askPreviousUpdate('scripted');
+    eq([sandbox.activeModelId(), sandbox.state.previousUpdate], ['plain', 'scripted'], 'asked first where something is');
+    eq(/Projection "Total" is scripted/.test(textOf(sandbox.modelsModal())), true, 'naming it');
+    buttons('Update anyway')[0].onclick();
+    eq([sandbox.activeModelId(), sandbox.state.previousUpdate], ['scripted', null], 'then updated');
+    const dialog = textOf(sandbox.modelsModal());
+    eq([/Originals of updated models \(2\)/.test(dialog), /Saved in the previous version/.test(dialog)], [true, false], 'the originals kept');
+  } finally {
+    sandbox.localStorage.removeItem(key);
+  }
+});
+
+// ---------------------------------------------------------------
 // A named field commits when the row is left. The button stays, but it
 // is a convenience now, not the gate – `closeForms` rides every
 // gesture that moves on, and a name is what makes a field real.
