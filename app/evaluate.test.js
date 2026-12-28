@@ -4142,6 +4142,49 @@ function modelsWithScenarios() {
     eq(answers.map((tags) => [...tags].sort()), [['X:1'], ['X:1', 'Y:1']], 'the last call covers both');
   });
 
+  check('a fold in steps is the fold, after every event and resumed from JSON', () => {
+    let compared = 0;
+    let derived = 0;
+    for (const { name, model } of modelsWithScenarios()) {
+      for (const scenario of Object.values(model['projection-scenario-definitions'] || {})) {
+        const params = { ...(scenario.arguments || {}) };
+        for (const [tag, value] of Object.entries(scenario.tags || {})) params[tag] = value && value.tagValue;
+        const events = sandbox.scenarioLog(scenario).map((event) => stored(model, event.type, event.data));
+        const fold = sandbox.resumableFold(model, scenario.projection, params);
+        let state = fold.start;
+        for (let seen = 0; seen <= events.length; seen++) {
+          if (seen) state = JSON.parse(JSON.stringify(fold.step(state, events[seen - 1])));
+          eq({ outcome: 'projected', value: fold.value(state) },
+            (({ outcome, value }) => ({ outcome, value }))(
+              projectFromStore(model, memoryStore(events.slice(0, seen)), scenario.projection, params)),
+            `${name}: ${scenario.projection} after ${seen}`);
+        }
+        const trace = [];
+        projectFromStore(model, memoryStore(events), scenario.projection, params, { trace });
+        const spelled = (query) => query.map(({ types, tags }) => JSON.stringify([[...types].sort(), [...tags].sort()])).sort();
+        eq(spelled(fold.query), spelled(trace.filter((entry) => entry.call === 'read').at(-1).query), `${name}: the same query`);
+        compared++;
+        if (sandbox.derivedOf(model['projection-definitions'][scenario.projection])) derived++;
+      }
+    }
+    eq([compared > 5, derived > 0], [true, true], `${compared} scenarios compared, ${derived} derived`);
+  });
+
+  check('a fold in steps passes over what its query does not match, and starts afresh each time', () => {
+    const { model } = simple();
+    const fold = sandbox.resumableFold(model, 'CourseCapacity', { courseId: 'c1' });
+    const step = (state, type, data) => fold.step(state, stored(model, type, data));
+    const defined = step(fold.start, 'CourseDefined', { courseId: 'c1', capacity: 10 });
+    eq(fold.value(step(defined, 'CourseDefined', { courseId: 'c2', capacity: 5 })), 10, 'another course');
+    eq(fold.value(step(defined, 'StudentRegistered', { studentId: 's1' })), 10, 'another type');
+    eq(fold.value(fold.start), 0, 'the start is untouched');
+    for (const [projection, expected] of [['CourseCapacity', /without a value/], ['Nope', /no projection/]]) {
+      let message = '';
+      try { sandbox.resumableFold(model, projection, {}); } catch (error) { message = error.message; }
+      eq(expected.test(message), true, `${projection}: ${message || 'not refused'}`);
+    }
+  });
+
   // A store whose positions are strings that neither compare nor count
   // the way they were given out: only the store knows their order.
   const opaque = (store) => {

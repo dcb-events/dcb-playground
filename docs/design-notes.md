@@ -1593,6 +1593,14 @@ Artboards: `design/dcb-queries/` (2026-10).
      core can shed the log and the editing commands. Held by a test
      that every fixture and shipped model reads the same both ways –
      editing commands and the reader are two routes to one model.
+- **A fold in steps, for one that follows a store (2026-12).** The
+  DCB Explorer keeps dashboards of projections over real stores, where
+  replaying for every event is not an option. `resumableFold` hands out
+  the same compiled fold as start, step and value, so there is no second
+  semantics to drift – held by a test comparing both after every event of
+  every projection scenario. The state is plain data and the position is
+  the caller's to remember, as positions are opaque in here. The
+  playground itself keeps replaying: its logs are short.
 - **One attempt; the retry is the caller's (2026-10).** A lost race
   comes back as `conflict` rather than being decided again in here.
   Retrying well means waiting – a backoff, jitter – and this layer is
