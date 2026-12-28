@@ -1708,6 +1708,11 @@ Watched, Decision, Store. Only the panel scrolls.
   group of its own. The language service names a loop's names
   `loopVariable`, renamed in one namespace with aliases and payload
   properties.
+- **A loop's reads are planned with it** (2026-12). Which elements there
+  are is an answer from the store, so a read naming one is a query after
+  the loop's source (`loopDepths`, model.js), and the page counts it.
+  What a loop reads without naming its element is asked with the source:
+  a dry run with no element yet walks the steps once all the same.
 
 ## Scripts and the origin
 

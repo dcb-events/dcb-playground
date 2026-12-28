@@ -5885,6 +5885,116 @@ check('the reference links only anchors the website defines', () => {
   });
 }
 
+// The schema's own words, checked by the few keywords it uses – enough
+// of JSON Schema to say yes or no, not why. An unknown keyword throws,
+// so the schema cannot outgrow it unnoticed.
+{
+  const schema = JSON.parse(fs.readFileSync(path.join(APP, '..', 'dcb-model.schema.json'), 'utf8'));
+  const patterns = new Map();
+  const matches = (pattern, text) => {
+    if (!patterns.has(pattern)) patterns.set(pattern, new RegExp(pattern, 'u'));
+    return patterns.get(pattern).test(text);
+  };
+  const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+  const typeOf = { object: isObject, array: Array.isArray, null: (v) => v === null, integer: Number.isInteger,
+    string: (v) => typeof v === 'string', number: (v) => typeof v === 'number', boolean: (v) => typeof v === 'boolean' };
+  const ANNOTATIONS = ['$schema', '$id', '$defs', 'title', 'description', 'examples', 'default', 'x-dcb-schema-revision', 'format'];
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const keywords = {
+    // A value type's schema is JSON Schema itself, checked elsewhere.
+    $ref: (ref, value) => !ref.startsWith('#/$defs/') || valid(schema.$defs[ref.slice('#/$defs/'.length)], value),
+    type: (types, value) => [].concat(types).some((type) => typeOf[type](value)),
+    const: (one, value) => same(one, value),
+    enum: (list, value) => list.some((one) => same(one, value)),
+    oneOf: (list, value) => list.filter((one) => valid(one, value)).length === 1,
+    anyOf: (list, value) => list.some((one) => valid(one, value)),
+    allOf: (list, value) => list.every((one) => valid(one, value)),
+    not: (one, value) => !valid(one, value),
+    pattern: (pattern, value) => typeof value !== 'string' || matches(pattern, value),
+    minLength: (n, value) => typeof value !== 'string' || [...value].length >= n,
+    maxLength: (n, value) => typeof value !== 'string' || [...value].length <= n,
+    minItems: (n, value) => !Array.isArray(value) || value.length >= n,
+    maxItems: (n, value) => !Array.isArray(value) || value.length <= n,
+    items: (one, value) => !Array.isArray(value) || value.every((entry) => valid(one, entry)),
+    required: (names, value) => !isObject(value) || names.every((name) => name in value),
+    properties: (properties, value) => !isObject(value)
+      || Object.keys(value).every((key) => !Object.prototype.hasOwnProperty.call(properties, key) || valid(properties[key], value[key])),
+    additionalProperties: (rest, value, { properties = {} }) => !isObject(value)
+      || Object.keys(value).every((key) => Object.prototype.hasOwnProperty.call(properties, key) || valid(rest, value[key])),
+  };
+  function valid(rule, value) {
+    if (typeof rule === 'boolean') return rule;
+    return Object.keys(rule).every((keyword) => {
+      if (ANNOTATIONS.includes(keyword)) return true;
+      if (!keywords[keyword]) throw new Error(`the schema uses "${keyword}", which this check does not know`);
+      return keywords[keyword](rule[keyword], value, rule);
+    });
+  }
+  const exported = (model) => JSON.parse(JSON.stringify(sandbox.buildShareEnvelope(model, [])));
+
+  check('every fixture and shipped model is valid against the schema', () => {
+    const fixtures = path.join(APP, '..', 'fixtures');
+    for (const file of fs.readdirSync(fixtures).filter((one) => one.endsWith('.dcb.json'))) {
+      eq(valid(schema, JSON.parse(fs.readFileSync(path.join(fixtures, file), 'utf8'))), true, file);
+    }
+    sandbox.PREDEFINED_MODELS.forEach((entry, index) => eq(valid(schema, exported(build(index).model())), true, entry.slug));
+  });
+
+  // `null` where a value goes, and a loop over list(…): the playground
+  // took both and the schema refused them. What it advises against, the
+  // schema refuses too.
+  const text = ({ on = 'set event.data.seats', derived = 'SeatsOf(courseId) == 1', run = 'emit Held { courseId }' }) => `model "Nulls"
+tag type CourseId = string
+tag type HoldId = string
+record Hold { seats: integer, until?: datetime }
+event Held { tag courseId: CourseId, tag holdId?: HoldId, seats?: integer, hold?: Hold }
+projection SeatsOf (tag courseId: CourseId): integer = null { on Held ${/^\{/.test(on) ? on : `=> ${on}`} }
+projection HoldOf (tag courseId: CourseId, tag holdId: HoldId): integer = null { on Held => set event.data.seats }
+derived projection Derived (tag courseId: CourseId): boolean { ${derived} }
+command Do(courseId: CourseId) { ${run} }`;
+  const opened = (source) => {
+    const parsed = sandbox.parseModelSource(source);
+    eq(parsed.diagnostics.filter((d) => d.severity === 'error').map((d) => d.message), [], 'it parses');
+    const id = sandbox.createDcbModel(parsed.name);
+    sandbox.applyModelSource(id, source, { recordOutcomes: true });
+    return sandbox.projectState()[id];
+  };
+  const listsNull = (model) => sandbox.modelAdvisories(model).filter((a) => /lists null/.test(a.message)).length;
+
+  check('the schema takes null where the playground does, and a loop over list(…)', () => {
+    const cases = {
+      'set null': { on: 'set null' },
+      'a branched set null': { on: '{ if event.data.courseId == courseId => set null }' },
+      'a handler comparing with null': { on: '{ if event.data.seats != null => set 1 }' },
+      'a rule': { run: 'require SeatsOf(courseId) == null else reject "no"\n emit Held { courseId }' },
+      'a branch': { run: 'if SeatsOf(courseId) != null => reject "no"\n emit Held { courseId }' },
+      'an emitted value': { run: 'emit Held { courseId, holdId: null, seats: null }' },
+      'a field of an emitted record': { run: 'emit Held { courseId, hold: { seats: 1, until: null } }' },
+      'a where': { run: 'require count(HoldOf(courseId, *) where value == null) == 0 else reject "no"\n emit Held { courseId }' },
+      'a derived projection': { derived: 'SeatsOf(courseId) == null' },
+      'a loop over a list collection': { run: 'for each holdId in list(HoldOf(courseId, *)) => emit Held { courseId, holdId }' },
+      'a filtered one': { run: 'for each holdId in list(HoldOf(courseId, *) where value > 1) => emit Held { courseId, holdId }' },
+    };
+    for (const [what, parts] of Object.entries(cases)) eq(valid(schema, exported(opened(text(parts)))), true, what);
+  });
+
+  check('what the schema refuses, the playground advises', () => {
+    const inWhere = opened(text({ run: 'require count(HoldOf(courseId, *) where value in [null, 1]) == 0 else reject "no"\n emit Held { courseId }' }));
+    eq(valid(schema, exported(inWhere)), false, 'null in a membership list of a where');
+    eq(listsNull(inWhere), 1, 'is advised');
+    const short = opened(text({ run: 'for each x in HoldOf(courseId, *) => emit Held { courseId, holdId: x }' }));
+    eq(valid(schema, exported(short)), false, 'a loop name of one letter');
+    eq(sandbox.modelAdvisories(short).some((a) => /a loop's name "x" must be camelCase, at least two characters/.test(a.message)), true, 'is advised');
+  });
+}
+
+check('the help names the schema by its own $id, and no scripts to be wary of', () => {
+  const { $id } = JSON.parse(fs.readFileSync(path.join(APP, '..', 'dcb-model.schema.json'), 'utf8'));
+  const help = JSON.stringify(sandbox.HELP_FAQ);
+  eq(help.match(/https:\/\/dcb\.events\/schemas\/model\/v\d+\.json/g), [$id], 'the schema link');
+  eq(/asked before it is imported|you see the code/.test(help), false, 'no import gate since 11.0');
+});
+
 check('the README names the schema by its own $id', () => {
   const { $id } = JSON.parse(fs.readFileSync(path.join(APP, '..', 'dcb-model.schema.json'), 'utf8'));
   const readme = fs.readFileSync(path.join(APP, '..', 'README.md'), 'utf8');

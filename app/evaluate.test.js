@@ -5129,7 +5129,7 @@ function modelsWithScenarios() {
     eq(/is declared CustomerId, but takes its value from "notificationId", which is NotificationId/.test(
       advised([{ forEach: ['notificationId'], in: unread(), steps: [{ name: 'CustomerWasDeleted', parameters: { customerId: param('notificationId') } }] }])),
     true, 'an emission inside is typed by the element');
-    eq(/value.*only .*open read/.test(advised([{ forEach: ['n'], in: unread(), steps: [{ name: 'CustomerWasDeleted', parameters: { customerId: { instanceValue: true } } }] }])),
+    eq(/value.*only .*open read/.test(advised([{ forEach: ['entry'], in: unread(), steps: [{ name: 'CustomerWasDeleted', parameters: { customerId: { instanceValue: true } } }] }])),
       true, 'value only inside a loop over an open read');
   });
 

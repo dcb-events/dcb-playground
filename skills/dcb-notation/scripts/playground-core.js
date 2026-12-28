@@ -3922,19 +3922,44 @@ function bindingDependsOn(body, binding) {
 
 // The query an operand waits for, as a depth: a bound alias waits for
 // its binding's round, an inline read is one query after whatever its
-// own tags wait for, and anything else waits for nothing.
-function operandDepth(operand, roundOf) {
+// own tags wait for, a loop's element for the query its source is read
+// in (`loopDepths`), a computed value for its parts, and anything else
+// waits for nothing.
+function operandDepth(operand, roundOf, loops = { names: new Map(), value: 0 }) {
+  const deepest = (operands) => Math.max(0, ...operands.map((o) => operandDepth(o, roundOf, loops)));
   switch (operandSource(operand)) {
+    case 'parameter': return loops.names.get(operand.parameterName) || 0;
+    case 'instance-value': return loops.value;
     case 'alias-property':
-      return Math.max(roundOf.get(operand.alias) || 0,
-        ...Object.values(operand.arguments || {}).map((o) => operandDepth(o, roundOf)));
-    case 'each': return operandDepth(operand.each, roundOf);
-    case 'projection-read': {
-      const inner = [...readTagOperands(operand), ...Object.values(operand.arguments || {})];
-      return 1 + Math.max(0, ...inner.map((o) => operandDepth(o, roundOf)));
+      return Math.max(roundOf.get(operand.alias) || 0, deepest(Object.values(operand.arguments || {})));
+    case 'each': return operandDepth(operand.each, roundOf, loops);
+    case 'projection-read':
+      return 1 + deepest([...readTagOperands(operand), ...Object.values(operand.arguments || {})]);
+    // A `where` holds no read, and its "value" is the instance being
+    // kept, not a loop's; an alias it names is waited for.
+    case 'collection': {
+      const sides = conditionLeaves(operand.where).flatMap(conditionOperands).flat()
+        .filter((side) => operandSource(side) !== 'instance-value');
+      return deepest([operand.read, ...sides]);
     }
+    case 'arithmetic': return deepest([operand.leftHandSide, operand.rightHandSide]);
+    case 'count': return operandDepth(operand.count, roundOf, loops);
     default: return 0;
   }
+}
+
+// What a loop gives its steps, as depths (11.0): which elements there
+// are is known once its source is read, so a read by one is a query
+// after. Two loops may use one name, and a read is planned once however
+// often it is spelled, so the deeper of the two counts.
+function loopDepths(body, roundOf) {
+  const loops = { names: new Map(), value: 0 };
+  for (const loop of commandLoops(body)) {
+    const depth = operandDepth(loop.in, roundOf);
+    for (const name of loopNames(loop)) loops.names.set(name, Math.max(depth, loops.names.get(name) || 0));
+    loops.value = Math.max(depth, loops.value);
+  }
+  return loops;
 }
 
 // Groups the boundary into the queries it actually resolves in – one
@@ -3984,10 +4009,11 @@ function boundarySummary(model, body) {
   const queries = rounds.map((round) =>
     round.flatMap((entry) => dcb.items.filter((item) => item.alias && item.alias === entry.binding.alias)));
   // An inline read sits in the query its depth says: one after the
-  // aliases and reads its tags wait for.
+  // aliases, reads and loops its tags wait for.
   const roundOf = new Map(rounds.flatMap((round, r) => round.map((entry) => [entry.binding.alias, r + 1])));
+  const loops = loopDepths(body, roundOf);
   for (const { key, read } of inlineReads(body)) {
-    const depth = operandDepth(read, roundOf);
+    const depth = operandDepth(read, roundOf, loops);
     while (queries.length < depth) queries.push([]);
     queries[depth - 1].push(...dcb.items.filter((i) => i.inline === key));
   }
@@ -4787,6 +4813,10 @@ function loopProblem(model, body, loop) {
     if ((body.boundary || []).some((b) => b && b.alias === name)) return `${label} already names an alias, "${name}" – a loop's name is its own.`;
   }
   if (uniq(names).length !== names.length) return `${label} names one thing twice.`;
+  // Said last: a loop over the wrong thing is the bigger mistake.
+  const malformed = names.find((name) => !CAMEL_RE.test(name));
+  const misnamed = malformed === undefined ? null
+    : `${label}: a loop's name "${malformed}" must be camelCase, at least two characters.`;
   const source = loop.in;
   const text = `${label} in ${operandText(source)}`;
   if (operandSource(source) === 'projection-read' && openTagNames(source).length) {
@@ -4794,7 +4824,7 @@ function loopProblem(model, body, loop) {
     if (open !== names.length) {
       return `${text} leaves ${open} tag${open === 1 ? '' : 's'} open but names ${names.length} – one name per open tag.`;
     }
-    return null;
+    return misnamed;
   }
   // `list(P(x, *))` (G1) is a list like any other – one name.
   const listed = operandSource(source) === 'collection' && source.collect === 'list';
@@ -4808,7 +4838,7 @@ function loopProblem(model, body, loop) {
   if (names.length !== 1) {
     return `${text} names ${names.length} – a list's element takes one name; two names are for two open tags.`;
   }
-  return null;
+  return misnamed;
 }
 
 // Why a step cannot stand inside a loop – or null. A loop emits: its
@@ -4886,6 +4916,9 @@ function collectionProblem(model, operand, where, parameterSide = () => null, al
   }
   if (operand.where === undefined) return null;
   for (const leaf of conditionLeaves(operand.where)) {
+    if (Array.isArray(leaf.rightHandSide) && leaf.rightHandSide.includes(null)) {
+      return `${where} has a where that lists null – a membership list may not hold "no value". Compare with it on its own, value == null.`;
+    }
     for (const side of conditionOperands(leaf).flatMap((o) => (Array.isArray(o) ? o : [o]))) {
       const source = operandSource(side);
       const aliasValue = aliases && source === 'alias-property' && side.property === undefined && side.arguments === undefined;
@@ -12303,8 +12336,17 @@ function evDecide(model, events, commandName, args, collect) {
         // Once per element, each in scope by the loop's names; the
         // payload and an enclosing scope come back after.
         case 'loop': {
-          const elements = attempt(() => evLoopElements(model, step, scope)) || [];
+          const elements = [...(attempt(() => evLoopElements(model, step, scope)) || [])];
           const outer = { args: scope.args, loop: scope.loop };
+          // A dry run that has no element yet – none fetched, or none
+          // there – still walks the steps once, their names unset: what
+          // they read by nothing of the element's is asked with the
+          // source rather than a round later, as the plan says
+          // (`loopDepths`). What needs the element fails and is stepped
+          // over.
+          if (collect && !elements.length) {
+            elements.push({ names: Object.create(null), value: undefined, hasValue: false });
+          }
           for (const element of elements) {
             scope.args = Object.assign(Object.create(null), outer.args, element.names);
             scope.loop = { names: Object.keys(element.names), value: element.value, hasValue: element.hasValue, valueType: loopValueType(model, step) };
@@ -13357,6 +13399,10 @@ const SOURCE_BASE_TYPES = ['string', 'number', 'integer', 'boolean', 'object', '
 // A time a value type may be (11.0), `type Deadline = datetime`: the
 // JSON Schema format of the string it is.
 const SOURCE_TIME_FORMATS = { datetime: 'date-time', duration: 'duration' };
+
+// Every type the language brings along: no symbol of a model's, so
+// never renamed, and no name to rename a type to.
+const SOURCE_BUILT_IN_TYPES = [...SOURCE_BASE_TYPES, ...Object.keys(SOURCE_TIME_FORMATS)];
 
 // Which annotation goes on which kind, and the body field it fills –
 // in the order they print. A `flag` takes no text and stores true; a
@@ -17444,7 +17490,11 @@ function sourceSymbols(parsed) {
     return body && Array.isArray(body.properties) ? list(body.properties) : null;
   };
   const typeRef = (token) => {
-    if (token && !SOURCE_BASE_TYPES.includes(token.v)) add(sourceSymbol('type', token.v), token);
+    if (!token) return;
+    // A model from before 11.0 may declare a type `duration` of its own:
+    // that one is a symbol, and renaming it is the way out.
+    const own = Object.keys(SOURCE_TIME_FORMATS).includes(token.v) && has(types, token.v);
+    if (own || !SOURCE_BUILT_IN_TYPES.includes(token.v)) add(sourceSymbol('type', token.v), token);
   };
   const member = (token, name, typeName) => {
     if (!token || typeof name !== 'string') return;
@@ -18001,7 +18051,7 @@ function sourceRenameSymbol(text, parsed, symbol, newName) {
   if (newName === name) return { edits: [] };
   const [rule, why] = SOURCE_RENAME_RULES[kind] || [SOURCE_LOWER_NAME_RE, `${sourceArticle(word)} ${word} starts with a lowercase letter`];
   if (!rule.test(newName)) return { error: `"${newName}" cannot name ${sourceArticle(word)} ${word}: ${why}.` };
-  if (SOURCE_RESERVED_NAMES.includes(newName) || SOURCE_BASE_TYPES.includes(newName)) {
+  if (SOURCE_RESERVED_NAMES.includes(newName) || (kind === 'type' ? SOURCE_BUILT_IN_TYPES : SOURCE_BASE_TYPES).includes(newName)) {
     return { error: `"${newName}" is a word of the language.` };
   }
   const renamed = (s, to) => sourceSymbol(sourceSymbolParts(s).kind, ...sourceSymbolParts(s).names.slice(0, -1), to);
@@ -20041,7 +20091,7 @@ const SOURCE_MONARCH = {
   unicode: true,
   keywords: SOURCE_KEYWORDS,
   statements: SOURCE_STATEMENTS,
-  baseTypes: [...SOURCE_BASE_TYPES, ...Object.keys(SOURCE_TIME_FORMATS)],
+  baseTypes: SOURCE_BUILT_IN_TYPES,
   tokenizer: {
     root: [
       [/@[\p{L}_][\p{L}\p{M}\p{Nd}_]*/, 'annotation'],

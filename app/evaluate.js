@@ -1872,8 +1872,17 @@ function evDecide(model, events, commandName, args, collect) {
         // Once per element, each in scope by the loop's names; the
         // payload and an enclosing scope come back after.
         case 'loop': {
-          const elements = attempt(() => evLoopElements(model, step, scope)) || [];
+          const elements = [...(attempt(() => evLoopElements(model, step, scope)) || [])];
           const outer = { args: scope.args, loop: scope.loop };
+          // A dry run that has no element yet – none fetched, or none
+          // there – still walks the steps once, their names unset: what
+          // they read by nothing of the element's is asked with the
+          // source rather than a round later, as the plan says
+          // (`loopDepths`). What needs the element fails and is stepped
+          // over.
+          if (collect && !elements.length) {
+            elements.push({ names: Object.create(null), value: undefined, hasValue: false });
+          }
           for (const element of elements) {
             scope.args = Object.assign(Object.create(null), outer.args, element.names);
             scope.loop = { names: Object.keys(element.names), value: element.value, hasValue: element.hasValue, valueType: loopValueType(model, step) };

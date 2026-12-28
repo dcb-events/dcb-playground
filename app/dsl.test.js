@@ -1894,6 +1894,54 @@ check('a group and its projections are renamed wherever they are named', () => {
     '"Remaining" cannot name a projection: a projection in a group is lowerCamel, letters and digits.', 'and lowercase');
 });
 
+check('a built-in time type is renamed no more than integer is', () => {
+  const text = 'model "Times"\ntag type RoomId = string\ntype Deadline = datetime\n'
+    + 'event Booked { tag roomId: RoomId, until: datetime, length: duration, seats: integer }\n';
+  for (const needle of ['= datetime', ': datetime', ': duration', ': integer']) {
+    eq(renameAt(text, needle, 2, 'Until').error, 'There is nothing here to rename.', needle);
+  }
+  eq(renameAt(text, 'Deadline', 0, 'duration').error, '"duration" is a word of the language.', 'nor is its name taken');
+  eq(renameAt(text, 'length', 0, 'duration').text.includes('duration: duration'), true, 'a property may be called that');
+  const own = 'model "Times"\ntype duration = integer\nevent Booked { length: duration }\n';
+  eq(renameAt(own, 'length: duration', 8, 'Minutes').text, 'model "Times"\ntype Minutes = integer\nevent Booked { length: Minutes }\n',
+    'a declared one, from before 11.0, is the model\'s to rename');
+});
+
+check('a loop is planned as it reads: what its element names, a query after its source', () => {
+  const model = (steps) => buildText(`model "Loops"
+tag type CustomerId = string
+tag type ShareId = string
+event Shared { tag shareId: ShareId, tag customerId: CustomerId }
+event Ended { tag shareId: ShareId, tag customerId: CustomerId }
+event Closed { tag customerId: CustomerId }
+projection Active (tag customerId: CustomerId, tag shareId: ShareId): boolean = false {
+  on Shared => set true
+  on Ended => set false
+}
+projection Known (tag shareId: ShareId): boolean = false { on Shared => set true }
+projection IsClosed (tag customerId: CustomerId): boolean = false { on Closed => set true }
+command End(customerId: CustomerId, shareIds: ShareId[]) { ${steps} }`).model();
+  const trace = (steps, shares) => {
+    const m = model(steps);
+    const plan = sandbox.commandPlan(sandbox.boundarySummary(m, m['command-definitions'].End));
+    const events = shares.map((shareId) => ({ type: 'Shared', data: { shareId, customerId: 'c' } }));
+    const store = sandbox.memoryStore(events.map((event) => ({ ...event, tags: sandbox.tagsOfEvent(m, event.type, event.data) })));
+    const calls = [];
+    const result = sandbox.handleCommand(m, store, 'End', { customerId: 'c', shareIds: shares }, { trace: calls });
+    eq(result.outcome, 'published', result.message || steps);
+    return [plan.calls.length, calls.map((entry) => entry.call || 'restart').join(' ')];
+  };
+  const ended = 'emit Ended { shareId, customerId }';
+  eq(trace(`for each shareId in Active(customerId, *) { if Known(shareId) is true => ${ended} }`, ['a', 'b']),
+    [2, 'head read read append'], 'a read by the element');
+  eq(trace(`for each shareId in list(Active(customerId, *)) { if Known(shareId) is true => ${ended} }`, ['a']),
+    [2, 'head read read append'], 'over list(…) alike');
+  eq(trace(`for each shareId in shareIds { if Known(shareId) is true => ${ended} }`, ['a', 'b']),
+    [1, 'read append'], 'a list parameter waits for nothing');
+  eq(trace(`for each shareId in Active(customerId, *) { if IsClosed(customerId) is false => ${ended} }`, ['a', 'b']),
+    [1, 'read append'], 'a read inside that names no element is asked with the source');
+});
+
 check('a rename refuses what it cannot do exactly', () => {
   const text = modelToSource(buildText().model());
   eq(renameAt(text, 'alias course = Course', 'alias '.length, 'courseId').error,
@@ -4283,7 +4331,7 @@ command Return(memberId: MemberId, bookId: BookId) {
   });
 
   check('G1, G2, G3: every name resolves to a symbol, and a rename follows it inside list and count', () => {
-    const notNames = new Set([...sandbox.SOURCE_KEYWORDS, ...sandbox.SOURCE_BASE_TYPES, 'number', 'pattern', 'minimum', 'data', 'value', 'duration', ...Object.keys(sandbox.SOURCE_ANNOTATIONS)]);
+    const notNames = new Set([...sandbox.SOURCE_KEYWORDS, ...sandbox.SOURCE_BASE_TYPES, 'number', 'pattern', 'minimum', 'data', 'value', 'datetime', 'duration', ...Object.keys(sandbox.SOURCE_ANNOTATIONS)]);
     for (const [label, text] of [['lend', LEND], ['leave', LEAVE], ['nested', NESTED], ['tour', sandbox.SOURCE_REFERENCE_TOUR]]) {
       const { occurrences, ambiguous } = sandbox.sourceSymbols(parseModelSource(text));
       const key = (t) => `${t.line}:${t.col}`;
