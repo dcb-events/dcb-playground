@@ -1096,7 +1096,7 @@
   .diag-mark { flex: none; }
   /* A definition's description and notes (11.0): documentation, so
      quiet – no kind colour, no alarm. */
-  .notes { display: grid; gap: 4px; margin: 0 0 10px; font-size: 12px; }
+  .notes { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin: 0 0 10px; font-size: 12px; }
   .notes .row { gap: 6px; }
   .note-description { color: var(--muted); white-space: pre-wrap; }
   textarea.note-description {
