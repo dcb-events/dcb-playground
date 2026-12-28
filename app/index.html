@@ -3168,9 +3168,9 @@ const HELP_FAQ = [
       + 'and that host sees the request, as with any download. The playground itself sets no cookies '
       + 'and uses no analytics.'] },
   { question: 'Is it safe to open a model someone sent me?', answer: [
-    'Models can contain scripted projections: JavaScript that runs in your browser with the same '
-      + 'access as the playground itself. If a shared model includes any, you see the code and are '
-      + 'asked before it is imported – only import it if you trust where it came from. A ',
+    'Yes. A model is data: definitions the playground reads and evaluates, never code it runs. '
+      + 'Older models could contain scripted projections, written in JavaScript; a file with one is '
+      + 'not imported, and the playground names the projection. A ',
     { code: '#url=' }, ' link loads whatever the file contains when you open it – it may have '
       + 'changed since it was shared.'] },
   { question: 'Should I use the Visual or the Code view?', answer: [
@@ -3182,7 +3182,7 @@ const HELP_FAQ = [
     'Not yet. The playground is for exploring a design quickly – trying out events, commands and '
       + 'their boundaries before writing any code. A code export may come later; until then, the '
       + 'exported JSON follows a ',
-    { text: 'public schema ↗', href: 'https://dcb.events/schemas/model/v10.json' },
+    { text: 'public schema ↗', href: 'https://dcb.events/schemas/model/v11.json' },
     ', should you want to build on it.'] },
   { question: 'Can an AI agent work on my model?', answer: [
     'Yes, in browsers that support WebMCP (currently behind a flag or extension): an in-browser '

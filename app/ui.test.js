@@ -5988,6 +5988,13 @@ command Do(courseId: CourseId) { ${run} }`;
   });
 }
 
+check('the help names the schema by its own $id, and no scripts to be wary of', () => {
+  const { $id } = JSON.parse(fs.readFileSync(path.join(APP, '..', 'dcb-model.schema.json'), 'utf8'));
+  const help = JSON.stringify(sandbox.HELP_FAQ);
+  eq(help.match(/https:\/\/dcb\.events\/schemas\/model\/v\d+\.json/g), [$id], 'the schema link');
+  eq(/asked before it is imported|you see the code/.test(help), false, 'no import gate since 11.0');
+});
+
 check('the README names the schema by its own $id', () => {
   const { $id } = JSON.parse(fs.readFileSync(path.join(APP, '..', 'dcb-model.schema.json'), 'utf8'));
   const readme = fs.readFileSync(path.join(APP, '..', 'README.md'), 'utf8');
