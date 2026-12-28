@@ -2249,11 +2249,10 @@ Artboards: `design/dcb-queries/` (2026-10).
   2. A store port in the DCB specification's shapes (query items,
      sequenced events, an append condition with `after`, an integrity
      failure), and the decision cycle around `evDecideThroughPort` –
-     head or reads, the condition, a derived projection cut off at
-     head – as `handleCommand` and `projectFromStore` (evaluate.js),
+     head or reads, the condition, a derived projection as of one
+     position – as `handleCommand` and `projectFromStore` (evaluate.js),
      with a trace, and `memoryStore`. The runtime's `runtime.js`
-     shrinks to the adapter (positions as BigInt, field names, jco's
-     error payloads).
+     shrinks to the adapter (field names, jco's error payloads).
   3. The OpenAPI builder (the runtime's `contract.js`) moves here.
   4. The playground: the store trace per command, Export OpenAPI, and
      `executionBlockers` as a severity of its own above the
@@ -2275,6 +2274,17 @@ Artboards: `design/dcb-queries/` (2026-10).
   step by `path` as well as its index among the rules; a `reject`
   has no index. The append condition is the reads the run made
   (_The read port_), so a runtime keeps taking `query` as it is.
+- **A fold in steps, for one that follows a store (2026-12).** The
+  DCB Explorer keeps dashboards of projections over real stores, where
+  replaying for every event is not an option. `resumableFold` hands out
+  the same compiled fold as start, step and value, so there is no second
+  semantics to drift – held by a test comparing both after every event of
+  every projection scenario. The state is plain data and the position is
+  the caller's to remember, as positions are opaque in here. The
+  playground itself keeps replaying: its logs are short. An open read
+  (11.0) keeps a state per instance. Which instance an event belongs to
+  is read off its data by its definition, so a consumer without event
+  definitions is refused rather than shown an empty collection.
 - **One attempt; the retry is the caller's (2026-10).** A lost race
   comes back as `conflict` rather than being decided again in here.
   Retrying well means waiting – a backoff, jitter – and this layer is
@@ -2289,6 +2299,14 @@ Artboards: `design/dcb-queries/` (2026-10).
   plan – head exactly when the plan says, no restart, no call beyond
   the planned ones. The plan shares the calls' shape, not their
   values: it is not the planned rounds deferred below.
+- **Positions are opaque (2026-12).** The DCB HTTP API makes a position
+  a string only the store can order, so nothing here compares or counts
+  with one: `after` is head or the position of the answer's last event,
+  handed back as it came. The one comparison there was cut a derived
+  projection's reads off at head. It now asks for all its operands in
+  one call instead, which is as of one moment by itself and saves the
+  head and a call per operand. A test runs the scenarios against a store
+  whose positions are strings in no useful order.
 - **Weighed and deferred.** An asynchronous evaluator, or planned
   rounds computed before evaluating, so a browser could talk to a
   real store directly: only if that becomes a goal.

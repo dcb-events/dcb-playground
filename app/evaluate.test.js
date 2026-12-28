@@ -3695,19 +3695,122 @@ function modelsWithScenarios() {
     eq(projectFromStore(model, memoryStore(), 'Nope', {}).outcome, 'error', 'no such projection');
   });
 
-  check('a derived projection takes head and folds nothing after it', () => {
+  check('a derived projection asks for all it folds in one read, as of one position', () => {
     const { model } = modelsWithScenarios().find((m) => m.name === 'content-decisions-derived.dcb.json');
     const store = memoryStore([
       stored(model, 'DocumentAdded', { id: 'd1' }),
       stored(model, 'TextUpdated', { docId: 'd1', text: 'a' }),
     ]);
-    // While the current text is read, the document is published: the
-    // published text, read next, would be newer than the current one.
+    // Once the store answered, the document is published: a second read,
+    // for the published text, would be newer than the current one.
     const contested = racing(store, (n) => { if (n === 1) store.push(stored(model, 'DocumentPublished', { docId: 'd1', text: 'a' })); });
     const trace = [];
     eq(projectFromStore(model, contested, 'DocumentHasPendingChanges', { documentId: 'd1' }, { trace }),
-      { outcome: 'projected', value: true, position: 2 }, 'as of head');
-    eq(calls(trace)[0], 'head', 'head first');
+      { outcome: 'projected', value: true, position: 2 }, 'as of the one read');
+    eq(calls(trace), ['read'], 'one read, no head');
+  });
+
+  check('an operand found only once another was folded has all of it read again', () => {
+    // The first operand throws on an empty log, so the dry run never
+    // reaches the second one. Its read must not be of a later moment.
+    const answers = [];
+    const read = (items) => { answers.push(items.map((item) => item.tags[0])); return []; };
+    let ready = false;
+    const outcome = sandbox.evThroughRounds({}, read, 'It', (port) => {
+      port([{ types: ['A'], tags: ['X:1'] }]);
+      if (!ready) { ready = true; throw new Error('not yet'); }
+      port([{ types: ['B'], tags: ['Y:1'] }]);
+      return 'done';
+    }, { whole: true });
+    eq(outcome.result, 'done', 'folded');
+    eq(answers.map((tags) => [...tags].sort()), [['X:1'], ['X:1', 'Y:1']], 'the last call covers both');
+  });
+
+  check('a fold in steps is the fold, after every event and resumed from JSON', () => {
+    let compared = 0;
+    let derived = 0;
+    for (const { name, model } of modelsWithScenarios()) {
+      for (const scenario of Object.values(model['projection-scenario-definitions'] || {})) {
+        const params = { ...(scenario.arguments || {}) };
+        for (const [tag, value] of Object.entries(scenario.tags || {})) params[tag] = value && value.tagValue;
+        const events = sandbox.scenarioLog(scenario).map((event) => stored(model, event.type, event.data));
+        const fold = sandbox.resumableFold(model, scenario.projection, params);
+        let state = fold.start;
+        for (let seen = 0; seen <= events.length; seen++) {
+          if (seen) state = JSON.parse(JSON.stringify(fold.step(state, events[seen - 1])));
+          eq({ outcome: 'projected', value: fold.value(state) },
+            (({ outcome, value }) => ({ outcome, value }))(
+              projectFromStore(model, memoryStore(events.slice(0, seen)), scenario.projection, params)),
+            `${name}: ${scenario.projection} after ${seen}`);
+        }
+        const trace = [];
+        projectFromStore(model, memoryStore(events), scenario.projection, params, { trace });
+        const spelled = (query) => query.map(({ types, tags }) => JSON.stringify([[...types].sort(), [...tags].sort()])).sort();
+        eq(spelled(fold.query), spelled(trace.filter((entry) => entry.call === 'read').at(-1).query), `${name}: the same query`);
+        compared++;
+        if (sandbox.derivedOf(model['projection-definitions'][scenario.projection])) derived++;
+      }
+    }
+    eq([compared > 5, derived > 0], [true, true], `${compared} scenarios compared, ${derived} derived`);
+  });
+
+  check('a fold in steps passes over what its query does not match, and starts afresh each time', () => {
+    const { model } = simple();
+    const fold = sandbox.resumableFold(model, 'CourseCapacity', { courseId: 'c1' });
+    const step = (state, type, data) => fold.step(state, stored(model, type, data));
+    const defined = step(fold.start, 'CourseDefined', { courseId: 'c1', capacity: 10 });
+    eq(fold.value(step(defined, 'CourseDefined', { courseId: 'c2', capacity: 5 })), 10, 'another course');
+    eq(fold.value(step(defined, 'StudentRegistered', { studentId: 's1' })), 10, 'another type');
+    eq(fold.value(fold.start), 0, 'the start is untouched');
+    for (const [projection, expected] of [['CourseCapacity', /without a value/], ['Nope', /no projection/]]) {
+      let message = '';
+      try { sandbox.resumableFold(model, projection, {}); } catch (error) { message = error.message; }
+      eq(expected.test(message), true, `${projection}: ${message || 'not refused'}`);
+    }
+  });
+
+  // A store whose positions are strings that neither compare nor count
+  // the way they were given out: only the store knows their order.
+  const opaque = (store) => {
+    const name = (position) => (position === undefined ? undefined : `${(position * 7919) % 9973}#${position}`);
+    const number = (position) => (position === undefined ? undefined : Number(position.split('#')[1]));
+    return {
+      head: () => name(store.head()),
+      read: (query) => store.read(query).map(({ position, event }) => ({ position: name(position), event })),
+      append(events, condition) {
+        const answer = store.append(events, condition && { ...condition, after: number(condition.after) });
+        return answer.integrity ? answer : { position: name(answer.position) };
+      },
+      name,
+    };
+  };
+
+  check('positions are only handed back, so a store may spell them as it likes', () => {
+    let compared = 0;
+    for (const { name, model } of modelsWithScenarios()) {
+      const both = (log, run) => {
+        const plain = [];
+        const spelled = [];
+        const store = opaque(storeOf(model, log));
+        const expected = run(storeOf(model, log), plain);
+        const actual = run(store, spelled);
+        eq(actual, 'position' in expected ? { ...expected, position: store.name(expected.position) } : expected, name);
+        const afters = (trace) => trace.filter((entry) => entry.condition).map((entry) => entry.condition.after);
+        eq(afters(spelled), afters(plain).map(store.name), `${name} – the same after`);
+        eq(calls(spelled), calls(plain), `${name} – the same calls`);
+        compared++;
+      };
+      for (const scenario of Object.values(model['scenario-definitions'] || {})) {
+        both(sandbox.scenarioLog(scenario), (store, trace) => handleCommand(model, store, scenario.command,
+          (scenario.when && scenario.when.arguments) || {}, { trace }));
+      }
+      for (const scenario of Object.values(model['projection-scenario-definitions'] || {})) {
+        const params = { ...(scenario.arguments || {}) };
+        for (const [tag, value] of Object.entries(scenario.tags || {})) params[tag] = value && value.tagValue;
+        both(sandbox.scenarioLog(scenario), (store, trace) => projectFromStore(model, store, scenario.projection, params, { trace }));
+      }
+    }
+    eq(compared > 60, true, `${compared} scenarios compared`);
   });
 }
 

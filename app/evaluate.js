@@ -26,6 +26,7 @@
 // Around it, the cycle against a whole DCB event store – head, reads,
 // the append and its condition – is `handleCommand` and
 // `projectFromStore`, one attempt each (_Through a store_, below).
+// A consumer that keeps following one folds in steps: `resumableFold`.
 //
 // **Closures, not generated code.** Every handler compiles to a small
 // JavaScript function `(state, event, tags) => state`, one per handler
@@ -586,17 +587,21 @@ function evCompileTargetAfresh(model, target, label) {
     ? evNormalize(defaultInitialValue(model, target))
     : evNormalize(target.initialValue);
 
+  const step = (state, event, tags = {}) => {
+    const handle = steps.get(event.type);
+    return handle ? handle(state, event, tags) : state;
+  };
+
   return {
     types: [...steps.keys()],
+    // The fold in its parts, for `resumableFold`. Every step returns a
+    // new value, so the initial one is shared by every fold of this
+    // compiled target untouched.
     initial,
-    // Every step returns a new value, so the initial one is shared by
-    // every fold of this compiled target untouched.
+    step,
     fold: (events, tags = {}) => {
       let state = initial;
-      for (const event of events) {
-        const step = steps.get(event.type);
-        if (step) state = step(state, event, tags);
-      }
+      for (const event of events) state = step(state, event, tags);
       return evNormalize(state);
     },
   };
@@ -617,7 +622,8 @@ function evCompileTargetAfresh(model, target, label) {
 // choice the playground already makes for its own state, and it stays
 // until something measured says otherwise – an incremental fold only
 // helps scrubbing forwards, and pays for it with a snapshot regime that
-// a replay does not need.
+// a replay does not need. A consumer that follows a real store does
+// need it, and gets the same fold in steps: `resumableFold`, below.
 // ============================================================
 
 // The value a read gives one declared tag (`{name, tagType}`), as the
@@ -675,7 +681,10 @@ function evWithExplicitOptionals(model, event) {
 function foldProjection(model, events, projectionName, read, seen = []) {
   const projection = evOwn(projectionsOf(model), projectionName);
   if (projection && derivedOf(projection)) {
-    return evDeriveProjection(model, events, projectionName, read, seen);
+    return evDeriveProjection(model, projectionName, read, seen, {
+      value: (closed) => foldProjection(model, events, closed.projection, closed.read, closed.seen),
+      instances: (open) => evOpenRead(model, events, open.projection, open.bound, open.label),
+    });
   }
   const { compiled, selected } = evProjectionFold(model, events, projectionName, read);
   return compiled.fold(selected, (read && read.tags) || {});
@@ -688,7 +697,21 @@ function foldProjection(model, events, projectionName, read, seen = []) {
 // parameter is the value the read gave it, and the predicate decides,
 // or the operator computes. `seen` is the cycle guard – a value derived through itself
 // has nowhere to start, and the advisory said so before this error does.
-function evDeriveProjection(model, events, projectionName, read, seen = []) {
+// `source` is where an operand's projection gets its value – `value` of
+// a closed read, `instances` of an open one: folded from a log, or read
+// off a state kept elsewhere (`resumableFold`).
+function evDeriveProjection(model, projectionName, read, seen, source) {
+  const { derived, sides } = evDerivedSides(model, projectionName, read, seen);
+  const [left, right] = sides.map((side) => side.from(source));
+  if (derivedHolds(derived)) return left;
+  if (derivedComputes(derived)) return evApplyOperator(projectionName, derived, left, right);
+  return evApplyPredicate(derived, left, right);
+}
+
+// The sides of a derived projection as this read makes them, left
+// first: `{reads, from}` each, `reads` listing every read the side
+// makes – `{closed}` or `{open}` – before any is made.
+function evDerivedSides(model, projectionName, read, seen) {
   if (seen.includes(projectionName)) {
     fail(`Projection "${projectionName}" derives from itself – a cycle has no value to start from.`);
   }
@@ -708,32 +731,36 @@ function evDeriveProjection(model, events, projectionName, read, seen = []) {
   };
   const literal = (value) => (operandSource(value) === 'parameter' ? parameter(value)
     : operandSource(value) === 'tag-literal' ? value.tagValue : evNormalize(value));
-  const readOperand = (operand) => {
-    if (operandSource(operand) === 'parameter') return parameter(operand);
-    if (operandSource(operand) === 'duration') return operand.duration;
-    // A count of a list (G3): 0 for none.
-    if (operandSource(operand) === 'count') return evAsList(readOperand(operand.count)).length;
-    if (operandSource(operand) === 'collection') {
-      const read = operand.read || {};
-      const tags = {};
-      for (const [name, value] of readTagEntries(read)) if (operandSource(value) !== 'open') tags[name] = literal(value);
-      const instances = evOpenRead(model, events, read.projection, tags, `"${operandText(read)}"`);
-      return evCollect(operand, instances, parameter);
+  // Each side as what it reads – `reads`, closed and open ones – and
+  // how it is worked out once those are there, `from(source)`.
+  const sideOf = (operand) => {
+    switch (operandSource(operand)) {
+      case 'parameter': { const value = parameter(operand); return { reads: [], from: () => value }; }
+      case 'duration': return { reads: [], from: () => operand.duration };
+      // A count of a list (G3): 0 for none.
+      case 'count': {
+        const counted = sideOf(operand.count);
+        return { reads: counted.reads, from: (source) => evAsList(counted.from(source)).length };
+      }
+      case 'collection': {
+        const held = operand.read || {};
+        const bound = {};
+        for (const [name, value] of readTagEntries(held)) if (operandSource(value) !== 'open') bound[name] = literal(value);
+        const open = { projection: held.projection, bound, label: `"${operandText(held)}"` };
+        return { reads: [{ open }], from: (source) => evCollect(operand, source.instances(open), parameter) };
+      }
+      case 'projection-read': break;
+      default: return { reads: [], from: () => evNormalize(operand) };
     }
-    if (operandSource(operand) !== 'projection-read') return evNormalize(operand);
     if (openTagNames(operand).length) evOpenReadOutside(operand);
     const args = {};
     for (const [name, argument] of Object.entries(operand.arguments || {})) args[name] = literal(argument);
     const tags = {};
     for (const [name, value] of readTagEntries(operand)) tags[name] = literal(value);
-    return evField(foldProjection(model, events, operand.projection, { tags, args }, [...seen, projectionName]), operand.field);
+    const closed = { projection: operand.projection, read: { tags, args }, seen: [...seen, projectionName] };
+    return { reads: [{ closed }], from: (source) => evField(source.value(closed), operand.field) };
   };
-
-  const left = readOperand(derived.leftHandSide);
-  if (derivedHolds(derived)) return left;
-  const right = readOperand(derived.rightHandSide);
-  if (derivedComputes(derived)) return evApplyOperator(projectionName, derived, left, right);
-  return evApplyPredicate(derived, left, right);
+  return { derived, sides: derivedOperands(derived).map(sideOf) };
 }
 
 // One computation over two numbers, or a time and a duration (11.0;
@@ -772,10 +799,11 @@ function evOpenReadOutside(read) {
   fail(`${operandText(read)} leaves a tag open – it is read inside count, sum, min, max, average, any or all.`);
 }
 
-// The present instances of `projectionName` matching `bound` – its
-// bound tags' values by name – as `[{tags, value}]`, `tags` every tag's
-// value by name.
-function evOpenRead(model, events, projectionName, bound, label) {
+// An open read, prepared: the projection compiled, the tags its query
+// carries, and `instancesOf(event)`, the instances one event belongs
+// to, each as every tag's value by name. `bound` is the bound tags'
+// values by name.
+function evOpenFold(model, projectionName, bound, label) {
   const projection = evOwn(projectionsOf(model), projectionName);
   if (!projection) fail(`${label} reads "${projectionName}", which this model does not define.`);
   if (derivedOf(projection)) fail(`${label} leaves a tag of ${projectionName} open, which is derived – an open read collects a folded projection's instances.`);
@@ -787,7 +815,6 @@ function evOpenRead(model, events, projectionName, bound, label) {
     .flatMap((tag) => evReadTagLeaves(model, projectionName, tag, evOwn(bound, tag.name)))
     .map((leaf) => renderTag(identifierTypeOf(model, leaf.type), String(leaf.value))))];
   const compiled = evCompileTarget(model, projection, `projection "${projectionName}"`);
-  const selected = evSelectEvents(model, events, compiled.types, queryTags);
   // The identifier type each open tag is keyed by: one, for a scalar
   // tag type – a record's tag fields would make an instance of several.
   const keyed = open.map((tag) => {
@@ -797,11 +824,9 @@ function evOpenRead(model, events, projectionName, bound, label) {
     }
     return { name: tag.name, type: leaves[0].identifierType };
   });
-  const instances = new Map();
-  for (const raw of selected) {
-    const event = evWithExplicitOptionals(model, raw);
+  const instancesOf = (event) => {
     const definition = evOwn(model['event-definitions'], event.type);
-    if (!definition || !compiled.types.includes(event.type)) continue;
+    if (!definition || !compiled.types.includes(event.type)) return [];
     const leaves = eventTagLeaves(model, definition);
     // Each open tag's values in this event; none for one leaves it out.
     let combos = [{}];
@@ -816,18 +841,29 @@ function evOpenRead(model, events, projectionName, bound, label) {
       }
       combos = combos.flatMap((combo) => values.map((value) => ({ ...combo, [name]: value })));
     }
-    for (const combo of combos) {
-      const key = JSON.stringify(keyed.map(({ name }) => combo[name]));
-      if (!instances.has(key)) instances.set(key, { tags: { ...bound, ...combo }, events: [] });
+    return combos.map((combo) => ({ key: JSON.stringify(keyed.map(({ name }) => combo[name])), tags: { ...bound, ...combo } }));
+  };
+  return { compiled, queryTags, instancesOf };
+}
+
+// The present instances of `projectionName` matching `bound`, as
+// `[{tags, value}]`.
+function evOpenRead(model, events, projectionName, bound, label) {
+  const { compiled, queryTags, instancesOf } = evOpenFold(model, projectionName, bound, label);
+  const instances = new Map();
+  for (const raw of evSelectEvents(model, events, compiled.types, queryTags)) {
+    const event = evWithExplicitOptionals(model, raw);
+    for (const { key, tags } of instancesOf(event)) {
+      if (!instances.has(key)) instances.set(key, { tags, events: [] });
       instances.get(key).events.push(event);
     }
   }
-  const out = [];
-  for (const instance of instances.values()) {
-    const value = compiled.fold(instance.events, instance.tags);
-    if (!evDeepEqual(value, compiled.initial)) out.push({ tags: instance.tags, value });
-  }
-  return out;
+  return evPresent(compiled, [...instances.values()].map(({ tags, events: own }) => ({ tags, value: compiled.fold(own, tags) })));
+}
+
+// The instances that are there: those not at the initial value.
+function evPresent(compiled, instances) {
+  return instances.filter(({ value }) => !evDeepEqual(value, compiled.initial));
 }
 
 // A collection function over an open read's instances. `where` keeps
@@ -906,6 +942,114 @@ function evProjectionFold(model, events, projectionName, read) {
   const selected = evSelectEvents(model, events, compiled.types, queryTags)
     .map((event) => evWithExplicitOptionals(model, event));
   return { compiled, selected };
+}
+
+// The same fold in steps, for a consumer that follows a store and must
+// not replay it for every event – a dashboard over a real one:
+//
+//   { query, start, step(state, event) → state, value(state) }
+//
+// `params` are the read's tags and arguments by name, as
+// `projectFromStore` takes them. `query` is what to read, in the order
+// the store gives it. `step` takes one stored event – `{type, data,
+// tags}`, the tags as stored – and returns the state after it; an event
+// the query does not match leaves the state as it was, so one stream may
+// feed many folds. A state is data: it may be kept as JSON and resumed
+// from later, together with the position of the last event stepped over,
+// which is the caller's to remember. It holds one entry per projection
+// folded in the end, so a derived projection – never folded itself –
+// resumes like any other, and always reads its operands as of one event.
+// An open read's entry (11.0) holds every instance seen so far by its
+// open tags' values, in the order of each one's first event – those back
+// at the initial value too, since the order is theirs to keep.
+//
+// Which instance an event belongs to is read off its data by its
+// definition, so a model that opens a tag has to define the events it
+// folds: without one the instances would silently be none.
+//
+// A state is worth keeping only as long as the model says the same, and
+// only the caller knows that.
+function resumableFold(model, projectionName, params) {
+  const body = evOwn(projectionsOf(model), projectionName);
+  if (!body) fail(`This model has no projection "${projectionName}".`);
+  const top = { projection: projectionName, read: { tags: {}, args: {} }, seen: [] };
+  for (const tag of projectionTagParams(body)) top.read.tags[tag.name] = evOwn(params || {}, tag.name);
+  for (const argument of body.arguments || []) top.read.args[argument.name] = evOwn(params || {}, argument.name);
+
+  const folds = [];
+  const places = new Map();
+  const placeOf = ({ closed, open }) => JSON.stringify(open
+    ? ['open', open.projection, open.bound] : ['closed', closed.projection, closed.read.tags, closed.read.args]);
+  const place = (at, fold) => {
+    if (places.has(placeOf(at))) return;
+    places.set(placeOf(at), folds.length);
+    folds.push(fold());
+  };
+  const collect = (at) => {
+    if (at.open) {
+      const { projection, bound, label } = at.open;
+      place(at, () => {
+        const fold = evOpenFold(model, projection, bound, label);
+        const unknown = fold.compiled.types.find((type) => !evOwn(model['event-definitions'], type));
+        if (unknown) fail(`${label} leaves a tag open, so "${unknown}" has to be defined: its definition says which instance an event belongs to.`);
+        return {
+          ...fold,
+          start: {},
+          step: (state, event) => fold.instancesOf(event).reduce((next, { key, tags }) => {
+            const held = evOwn(next, key);
+            return { ...next, [key]: { tags, state: fold.compiled.step(held ? held.state : fold.compiled.initial, event, tags) } };
+          }, state),
+          valueOf: (state) => evPresent(fold.compiled,
+            Object.values(state).map(({ tags, state: own }) => ({ tags, value: evNormalize(own) }))),
+        };
+      });
+      return;
+    }
+    const { projection: name, read, seen } = at.closed;
+    const projection = evOwn(projectionsOf(model), name);
+    if (projection && derivedOf(projection)) {
+      for (const side of evDerivedSides(model, name, read, seen).sides) side.reads.forEach(collect);
+      return;
+    }
+    place(at, () => {
+      const queryTags = projectionQueryTags(model, name, read);
+      const compiled = evCompileTarget(model, projection, `projection "${name}"`);
+      return {
+        compiled, queryTags, start: compiled.initial, step: (state, event) => compiled.step(state, event, read.tags), valueOf: evNormalize,
+      };
+    });
+  };
+  collect({ closed: top });
+
+  // One item per tag set, as a read through rounds merges them.
+  const items = new Map();
+  for (const { compiled, queryTags } of folds) {
+    if (!compiled.types.length) continue;
+    const tags = [...queryTags].sort();
+    const key = JSON.stringify(tags);
+    if (!items.has(key)) items.set(key, { types: new Set(), tags });
+    for (const type of compiled.types) items.get(key).types.add(type);
+  }
+  const valueAt = (state, at) => { const index = places.get(placeOf(at)); return folds[index].valueOf(state[index]); };
+  const valueIn = (state) => {
+    const source = {
+      value: (closed) => (derivedOf(evOwn(projectionsOf(model), closed.projection))
+        ? evDeriveProjection(model, closed.projection, closed.read, closed.seen, source) : valueAt(state, { closed })),
+      instances: (open) => valueAt(state, { open }),
+    };
+    return source;
+  };
+  return {
+    query: [...items.values()].map(({ types, tags }) => ({ types: [...types].sort(), tags })),
+    start: folds.map(({ start }) => start),
+    step(state, event) {
+      const explicit = evWithExplicitOptionals(model, event);
+      const carried = new Set(event.tags || []);
+      return folds.map(({ queryTags, step }, at) => (
+        queryTags.every((tag) => carried.has(tag)) ? step(state[at], explicit) : state[at]));
+    },
+    value: (state) => evNormalize(valueIn(state).value(top)),
+  };
 }
 
 // ============================================================
@@ -1701,9 +1845,23 @@ function evDecide(model, events, commandName, args, collect) {
 //
 // The result carries `query`, the items the deciding run read – what an
 // append condition has to cover.
+function evDecideThroughPort(model, read, commandName, args) {
+  const { result, query } = evThroughRounds(model, read, `"${commandName}"`,
+    (port, collecting) => evDecide(model, port, commandName, args, collecting));
+  return { ...result, query };
+}
+
+// The rounds themselves, around any evaluation that takes a port:
+// `evaluate(port, collecting)` is run dry until it asks for nothing
+// new, then once more for its result.
+//
+// `whole` asks everything again whenever a round adds something, so the
+// last call answers all of it and the result is as of one moment. A
+// command does without: its append condition covers what came between
+// its calls.
 const EV_MAX_READ_ROUNDS = 64;
 
-function evDecideThroughPort(model, read, commandName, args) {
+function evThroughRounds(model, read, what, evaluate, { whole = false } = {}) {
   const keyOf = (tags) => JSON.stringify([...tags].sort());
   const fetched = new Map();
   let asked = new Map();
@@ -1725,9 +1883,10 @@ function evDecideThroughPort(model, read, commandName, args) {
 
   for (let rounds = 0; ; rounds++) {
     missing = new Map();
-    try { evDecide(model, port, commandName, args, true); } catch (error) { /* the deciding run reports it */ }
+    try { evaluate(port, true); } catch (error) { /* the deciding run reports it */ }
     if (!missing.size) break;
-    if (rounds === EV_MAX_READ_ROUNDS) fail(`"${commandName}" kept asking for more reads.`);
+    if (rounds === EV_MAX_READ_ROUNDS) fail(`${what} kept asking for more reads.`);
+    if (whole) for (const { tags, types } of fetched.values()) note(missing, tags, types);
     // A tag set asked again with more types is fetched again whole, so
     // every fold over it reads one answer.
     const items = [...missing.values()].map(({ tags, types }) => ({
@@ -1737,6 +1896,7 @@ function evDecideThroughPort(model, read, commandName, args) {
     const answered = read(items) || [];
     for (const item of items) {
       fetched.set(keyOf(item.tags), {
+        tags: item.tags,
         types: new Set(item.types),
         events: answered.filter((event) => item.types.includes(event.type) && evMatchesTags(model, event, item.tags)),
       });
@@ -1745,9 +1905,9 @@ function evDecideThroughPort(model, read, commandName, args) {
 
   asked = new Map();
   missing = new Map();
-  const result = evDecide(model, port, commandName, args, false);
-  if (missing.size) throw new Error(`"${commandName}" read past what its dry runs fetched.`);
-  return { ...result, query: [...asked.values()].map(({ tags, types }) => ({ tags, types: [...types].sort() })) };
+  const result = evaluate(port, false);
+  if (missing.size) throw new Error(`${what} read past what its dry runs fetched.`);
+  return { result, query: [...asked.values()].map(({ tags, types }) => ({ tags, types: [...types].sort() })) };
 }
 
 // The boundary as a plain value – every instance it bound and every
@@ -2093,8 +2253,12 @@ function runProjectionScenario(model, spec) {
 //   read(query)               → [{ position, event: { type, data, tags } }]
 //   append(events, condition) → { position } | { integrity: true }
 //
-// in the DCB specification's shapes, positions as numbers; any throw is
-// the store failing. One attempt:
+// in the DCB specification's shapes; any throw is the store failing. A
+// position is whatever the store says it is – a number, a string – and
+// is handed back, never compared or counted with: only the store knows
+// its order. What this relies on instead is that `read` answers in that
+// order, so the last event of an answer is at the last position read.
+// One attempt:
 //
 //   one read    read(query) → decide → after = last position read
 //               → append(events, failIfEventsMatch: query, after)
@@ -2136,20 +2300,16 @@ function evHead(store, record) {
   return position;
 }
 
-// A read port over the store; `last` is the highest position it saw,
-// `cut` a position nothing after which is folded.
-function evStorePort(store, record, { cut, onRead } = {}) {
+// A read port over the store; `last` is the position of the last event
+// its latest answer ended with.
+function evStorePort(store, record, { onRead } = {}) {
   const port = (items) => {
     if (onRead) onRead();
     const query = items.map(({ types, tags }) => ({ types: [...types], tags: [...tags] }));
     const answered = evStoreCall(record, 'read', { query }, () => store.read(query));
     record({ call: 'read', query, events: answered });
-    return answered
-      .filter(({ position }) => !cut || (cut.at !== undefined && position <= cut.at))
-      .map(({ position, event }) => {
-        if (port.last === undefined || position > port.last) port.last = position;
-        return { type: event.type, data: event.data };
-      });
+    port.last = answered.length ? answered[answered.length - 1].position : undefined;
+    return answered.map(({ event }) => ({ type: event.type, data: event.data }));
   };
   port.last = undefined;
   return port;
@@ -2220,21 +2380,24 @@ function handleCommand(model, store, commandName, args, { trace } = {}) {
 //   { outcome: 'projected', value, position }   the last position folded
 //   { outcome: 'error', message } | { outcome: 'store', message }
 //
-// One read – or, a derived projection reading one per operand, head
-// first and every read cut off at it, so the operands are folded as of
-// one position rather than each as of its own.
+// One read, whatever it folds: a derived projection's operands are asked
+// together, an item each, so they are folded as of one position rather
+// than each as of its own. What they read hangs off the parameters
+// alone, so one round finds it all (`evThroughRounds`).
 function projectFromStore(model, store, projectionName, params, { trace } = {}) {
   const record = trace ? (entry) => trace.push(entry) : () => {};
   const body = evOwn(projectionsOf(model), projectionName);
   if (!body) return { outcome: 'error', message: `This model has no projection "${projectionName}".` };
   try {
-    const cut = derivedOf(body) ? { at: evHead(store, record) } : null;
-    const port = evStorePort(store, record, { cut });
+    const port = evStorePort(store, record);
     const tags = {};
     const args = {};
     for (const tag of projectionTagParams(body)) tags[tag.name] = evOwn(params, tag.name);
     for (const argument of body.arguments || []) args[argument.name] = evOwn(params, argument.name);
-    const value = evNormalize(foldProjection(model, port, projectionName, { tags, args }));
+    const fold = (events) => foldProjection(model, events, projectionName, { tags, args });
+    const value = evNormalize(derivedOf(body)
+      ? evThroughRounds(model, port, `Projection "${projectionName}"`, fold, { whole: true }).result
+      : fold(port));
     return { outcome: 'projected', value, position: port.last };
   } catch (error) {
     if (error instanceof EvStoreFailure) return { outcome: 'store', message: error.message };
@@ -2297,6 +2460,7 @@ if (typeof module !== 'undefined' && module.exports) {
     runProjectionScenario,
     handleCommand,
     projectFromStore,
+    resumableFold,
     memoryStore,
   };
 }

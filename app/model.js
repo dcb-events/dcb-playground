@@ -4108,13 +4108,14 @@ function commandPlan(summary) {
 }
 
 // A projection's query as its readers fill it in (_DCB queries, shown_):
-// `{ calls }`, one query per read its fold makes of the store, each
+// `{ calls }`, one query per call its fold makes of the store, each
 // value a placeholder for the projection's own parameter –
-// `CourseId:{courseId}`. A folded projection reads once; a derived one
-// reads each projection it folds, under that one's own tags
-// (`foldedReads`). A command reading it asks the same items with its
-// values in place of the placeholders (`readItems`, which this is). A
-// fold that handles no event reads nothing, so it has no call.
+// `CourseId:{courseId}`. That is one call at most: a derived projection
+// asks for every projection it folds at once, an item per tag set
+// (`foldedReads`, merged as `commandPlan` merges). A command reading it
+// asks the same items with its values in place of the placeholders
+// (`readItems`, which this is). A fold that handles no event reads
+// nothing, so it has no call.
 function projectionPlan(model, projectionName) {
   const projection = projectionsOf(model)[projectionName];
   if (!projection) return { calls: [] };
@@ -4126,10 +4127,10 @@ function projectionPlan(model, projectionName) {
     tags: ownParameters(projectionTagParams(projection)),
     arguments: ownParameters(projection.arguments),
   };
+  const items = readItems(model, {}, read, {}).filter((item) => item.types.length);
   return {
-    calls: readItems(model, {}, read, {})
-      .filter((item) => item.types.length)
-      .map(({ types, tags, fannedOut }) => [{ types, tags, fannedOut }]),
+    calls: commandPlan({ queries: [], items }).calls
+      .map((call) => call.map(({ types, tags, fannedOut }) => ({ types, tags, fannedOut }))),
   };
 }
 
